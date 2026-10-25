@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { requestTiming } from './bridge/request-timing.mjs';
+
+test('slow schedule reads distinguish queue wait from operation time without user content', () => {
+  let ms = 100;
+  const events = [];
+  const timer = requestTiming({ method: 'GET', path: '/api/schedule', clock: () => ms, log: (...args) => events.push(args) });
+  ms = 4300; timer.entered(); ms = 5400; timer.finish({ status: 200, disconnected: true });
+  assert.deepEqual(events, [['http_read_slow', { method:'GET', route:'/api/schedule', queueMs:4200,
+    operationMs:1100, totalMs:5300, status:200, disconnected:true }]]);
+});
+
+test('fast reads and unrecognized routes never add diagnostic events', () => {
+  let ms = 0;
+  const events = [];
+  for (const [method,path,elapsed] of [['GET','/api/health',100],['POST','/api/schedule/rebuild',9000],['GET','/private-note',9000]]) {
+    ms=0; const timer=requestTiming({ method,path,clock:()=>ms,log:(...args)=>events.push(args) });
+    timer.entered(); ms=elapsed; timer.finish({ status:200 });
+  }
+  assert.equal(events.length,0);
+});
+
+test('an operation rejected while waiting still reports its wait and unknown status', () => {
+  let ms=0; const events=[];
+  const timer=requestTiming({ method:'GET',path:'/api/schedule',clock:()=>ms,log:(...args)=>events.push(args) });
+  ms=2400; timer.finish();
+  assert.equal(events[0][1].queueMs,2400);
+  assert.equal(events[0][1].operationMs,0);
+  assert.equal(events[0][1].status,null);
+});

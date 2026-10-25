@@ -2,6 +2,7 @@
 
 use serde_json::json;
 mod bridge_health;
+mod bridge_recovery;
 mod bridge_runtime;
 mod package_validation;
 mod quick_memo;
@@ -297,7 +298,15 @@ fn stop_existing_local_bridge(_app: &tauri::AppHandle, _script: &std::path::Path
     Ok(0)
 }
 
-fn start_local_bridge(app: &tauri::AppHandle) -> Result<(), String> {
+static BRIDGE_RECOVERY: bridge_recovery::BridgeRecovery = bridge_recovery::BridgeRecovery::new();
+
+fn start_local_bridge(app: &tauri::AppHandle, replace_existing: bool) -> Result<bool, String> {
+    BRIDGE_RECOVERY.run(replace_existing, bridge_is_reachable, || {
+        start_local_bridge_locked(app, replace_existing)
+    })
+}
+
+fn start_local_bridge_locked(app: &tauri::AppHandle, replace_existing: bool) -> Result<bool, String> {
     if bridge_health::probe_bridge(bridge_endpoint()) == bridge_health::BridgeProbe::ForeignListener {
         return Err("브리지 포트의 서비스가 호환되는 Daybridge인지 확인하지 못했습니다. 실행 진단을 확인해 주세요.".to_string());
     }
@@ -306,6 +315,9 @@ fn start_local_bridge(app: &tauri::AppHandle) -> Result<(), String> {
     let script = runtime.script;
 
     if bridge_is_reachable() {
+        if !replace_existing {
+            return Ok(false);
+        }
         let stopped = stop_existing_local_bridge(&app, &script)?;
         if stopped == 0 {
             let _ = append_runtime_event(
@@ -316,7 +328,7 @@ fn start_local_bridge(app: &tauri::AppHandle) -> Result<(), String> {
             if !cfg!(debug_assertions) {
                 return Err("다른 실행 경로의 Daybridge 브리지가 남아 있습니다. 기존 앱을 종료한 뒤 설치본을 다시 실행해 주세요.".to_string());
             }
-            return Ok(());
+            return Ok(false);
         }
         // The port can remain reserved for a moment after Node exits. Wait for
         // the exact bridge process to release it before starting the current
@@ -375,7 +387,7 @@ fn start_local_bridge(app: &tauri::AppHandle) -> Result<(), String> {
                 "bridge_autostart_ready",
                 &json!({ "port": LOCAL_BRIDGE_PORT }).to_string(),
             );
-            return Ok(());
+            return Ok(true);
         }
         thread::sleep(Duration::from_millis(50));
     }
@@ -412,17 +424,20 @@ async fn wait_for_initial_bridge() -> Result<(), String> {
 }
 
 #[tauri::command]
-fn ensure_local_bridge(app: tauri::AppHandle) -> Result<bool, String> {
-    if bridge_is_reachable() {
-        return Ok(false);
-    }
-    let _ = append_runtime_event(
-        &app,
-        "bridge_recovery_requested",
-        &json!({ "source": "webview_request", "port": LOCAL_BRIDGE_PORT }).to_string(),
-    );
-    start_local_bridge(&app)?;
-    Ok(true)
+async fn ensure_local_bridge(app: tauri::AppHandle) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if bridge_is_reachable() {
+            return Ok(false);
+        }
+        let _ = append_runtime_event(
+            &app,
+            "bridge_recovery_requested",
+            &json!({ "source": "webview_request", "port": LOCAL_BRIDGE_PORT }).to_string(),
+        );
+        start_local_bridge(&app, false)
+    })
+    .await
+    .map_err(|error| format!("로컬 브리지 복구 확인에 실패했습니다: {error}"))?
 }
 
 fn start_local_bridge_watchdog(app: tauri::AppHandle) {
@@ -436,7 +451,7 @@ fn start_local_bridge_watchdog(app: tauri::AppHandle) {
             "bridge_watchdog_recovery_requested",
             &json!({ "port": LOCAL_BRIDGE_PORT }).to_string(),
         );
-        if let Err(error) = start_local_bridge(&app) {
+        if let Err(error) = start_local_bridge(&app, false) {
             let _ = append_runtime_event(
                 &app,
                 "bridge_watchdog_recovery_error",
@@ -1121,7 +1136,7 @@ fn main() {
             // The widget and its local HTTP bridge are separate processes. Start
             // the bundled runtime (or debug checkout) when the app launches so a
             // Windows login cannot leave a visible but disconnected widget.
-            if let Err(error) = start_local_bridge(app.handle()) {
+            if let Err(error) = start_local_bridge(app.handle(), true) {
                 eprintln!("Daybridge 로컬 브리지 자동 시작 실패: {error}");
                 let _ = append_runtime_event(
                     app.handle(),

@@ -1,5 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { createRuntimeIdentity, readRuntimeConfiguration, runtimeHealth } from "./bridge/runtime-info.mjs";
+import { requestTiming } from "./bridge/request-timing.mjs";
+import { pendingReads } from "./bridge/pending-reads.mjs";
 import { createServer } from "node:http";
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
@@ -37,6 +39,7 @@ const packageInfo = await readJsonStrict(new URL("../package.json", import.meta.
 const entryHash = createHash("sha256").update(await readFile(fileURLToPath(import.meta.url))).digest("hex").slice(0, 12);
 const RUNTIME_IDENTITY = createRuntimeIdentity(`${packageInfo.version}+${entryHash}`);
 let lastDelivery = null;
+const scheduleReads = pendingReads();
 const PORT = Number(process.env.DAYBRIDGE_BRIDGE_PORT || 39393);
 const APP_DATA = process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
 const DEFAULT_DATA_DIR = resolve(join(APP_DATA, "Daybridge"));
@@ -877,9 +880,11 @@ const server = createServer(async (request, response) => {
   if (Number(request.headers["content-length"]) > 128 * 1024) { send(response, 413, { error: "body_too_large", code: "body_too_large" }, origin); return; }
   if (request.method === "OPTIONS") { send(response, 204, {}, origin); return; }
   let url;
+  let timing;
   try {
     try { url = new URL(request.url, "http://127.0.0.1:" + server.address().port); }
     catch { throw new RequestError(400, "invalid_url", "Request URL is invalid."); }
+    timing = requestTiming({ method: request.method, path: url.pathname, log: logRuntimeEvent });
     const body = ["POST", "PUT"].includes(request.method) ? await readRequestBody(request) : undefined;
     const buffered = { status: null, headers: null, payload: null };
     const pendingResponse = {
@@ -887,6 +892,7 @@ const server = createServer(async (request, response) => {
       end(payload) { buffered.payload = payload; },
     };
     const operation = async () => {
+      timing.entered();
       await dispatch(request, pendingResponse, url, origin, body);
       if (buffered.status >= 400) {
         const error = new Error("API operation rejected.");
@@ -899,7 +905,7 @@ const server = createServer(async (request, response) => {
     else {
       const date = safeDate(body?.activityDate || body?.date || url.searchParams.get("date"))
         || (["/api/schedule", "/api/board", "/api/schedule/inbox", "/api/activity"].includes(url.pathname) ? koreaNow().slice(0, 10) : "global");
-      await runStoreOperation(DATA_DIR, date, async () => {
+      const storeOperation = () => runStoreOperation(DATA_DIR, date, async () => {
         if (["POST", "PUT"].includes(request.method)) {
           const answer = await applyMutation({ dataDir: DATA_DIR, date, requestId: request.headers["x-request-id"], kind: `${request.method} ${url.pathname}`, payload: body }, async () => {
             await operation();
@@ -911,6 +917,17 @@ const server = createServer(async (request, response) => {
           }
         } else await operation();
       });
+      if (request.method === "GET" && url.pathname === "/api/schedule") {
+        const shared = await scheduleReads.read(JSON.stringify([DATA_DIR, date, origin]), async () => {
+          await storeOperation();
+          return { ...buffered };
+        });
+        Object.assign(buffered, shared);
+      } else {
+        // Preserve queue order around mutations and other derived-store reads.
+        scheduleReads.barrier();
+        await storeOperation();
+      }
     }
     if (!diagnostic && ["POST", "PUT"].includes(request.method)) {
       const activityDate = safeDate(body?.activityDate || body?.date) || koreaNow().slice(0, 10);
@@ -935,6 +952,8 @@ const server = createServer(async (request, response) => {
     }
     if (!(error instanceof RequestError)) logRuntimeEvent("http_error", { error: error?.stack || error?.message || String(error), message: `${request.method} ${url?.pathname || "invalid URL"}` });
     send(response, error instanceof RequestError || error instanceof StoreError ? error.status : 500, { error: error instanceof Error ? sanitizeText(error.message, 160) : "Unexpected bridge error.", ...(error instanceof RequestError || error instanceof StoreError ? { code: error.code } : {}) }, origin);
+  } finally {
+    timing?.finish({ status: response.statusCode, disconnected: response.destroyed && !response.writableFinished });
   }
 });
 await mkdir(join(DATA_DIR, "boards"), { recursive: true });
