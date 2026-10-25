@@ -89,3 +89,13 @@ The Google Calendar runtime connection still requires a user-authorized local OA
 - Calendar integration exposes only busy time ranges to scheduling. Event titles, attendees, descriptions, links, locations, tokens, and credentials are not written to Daybridge or MARU artifacts.
 - The machine-local Daybridge checkout and Node runtime paths must never enter repository fixtures or shared MARU documents.
 - Public release, telemetry, cloud sync, authentication, and licensing remain separate decisions.
+
+## 2026-10-25 일정 읽기·복구 경합 운영 수정
+
+현재 운영 앱은 로컬 서명 수정본0.2.199/source6456400이다. 재발한15:08 세 화면 timeout 이후 별도 비파괴 조회에서 health46~438ms, 일정 최대9844ms, 다른 읽기 두 건12초 초과를 관측했다. 이 관측은 로컬 빌드/검사 부하와 겹쳤으며 당시15:08 최초 지연 원인을 확정하지 않는다. 앞선 정상15회는 이전 관측 구간의 근거로만 유지한다.
+
+확인된13:36 감시자·화면 복구 경합과 정상 bridge 연속 교체를 막도록 native 복구를 직렬화하고 잠금 뒤 health를 다시 확인한다. 초기 기동의 구판 교체와 복구 시 정상 bridge 재사용을 구분한다. 동일한 진행 중 일정 조회는 data/date/origin별 한 번으로 합치고 다른 저장소 작업이 들어오면 경계를 나눠 mutation 순서를 유지한다. 완료된 응답을 캐시하지 않는다. 느린 읽기에는 요청 본문·개인 경로 없이 대기/처리 시간을 구분해 기록한다.
+
+Rust59개와 관련 Node40개, 타입·frontend·서명 NSIS payload10 검사 통과. 초기에 병렬 실행한 fixture 기동 timeout2건은 별도로 남겼으며 최종 관련 suite는 순차 실행에서 모두 통과했다. 기존 의존성 제거·재설치는 하지 않았다. native 설치 감시자의 서명 재확인·프로그램 백업·로컬 설치 completed 및 새기동 readiness를 확인했다. 운영 EXE/추출 payload 일치, canonical app1·owned bridge·Run·surface3, 보호 파일109개 해시·브라우저 테이블3개·기존 사용자 설정4값 보존. 세 화면 동시 조회9회200/266~312ms, bridge instance 유지, 새기동106초 관측에서 timeout·복구 오류0. 당일 보드 없음404는 별도다. Windows 재부팅/로그아웃·원본 이동/삭제/복원·휴지통 정리는 하지 않았다.
+
+구현과 로컬 운영 반영은 완료했으나 장기 간헐 지연의 완전 해소·실제 UI 클릭·Windows 로그인은 미검증이다. GitHub 비용 API404로 현재 비용/예산을 확인하지 못해 push·원격 CI·공개 자동 배포는 보류했다. 상세 근거와 남은 경계: worklogs/2026-10-25_bridge-read-recovery.md. 다음 재발 시 새 http_read_slow의 대기/처리 시간과 정확한 listener/instance를 대조한다.
