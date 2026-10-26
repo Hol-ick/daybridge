@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { createRuntimeIdentity, readRuntimeConfiguration, runtimeHealth } from "./bridge/runtime-info.mjs";
 import { requestTiming } from "./bridge/request-timing.mjs";
 import { pendingReads } from "./bridge/pending-reads.mjs";
+import { bootstrapContext } from "./bridge/bootstrap-context.mjs";
 import { createServer } from "node:http";
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
@@ -43,17 +44,18 @@ const scheduleReads = pendingReads();
 const PORT = Number(process.env.DAYBRIDGE_BRIDGE_PORT || 39393);
 const APP_DATA = process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
 const DEFAULT_DATA_DIR = resolve(join(APP_DATA, "Daybridge"));
-const LOCATION_PATH = join(DEFAULT_DATA_DIR, "storage-location.json");
-const PROFILE_PATH = process.env.MARU_ENV_PROFILE || join(APP_DATA, "MARU", "environment.json");
-let DATA_LOCATION_SOURCE;
-function configuredDataDir() {
-  const stored = readJsonStrictSync(LOCATION_PATH);
-  if (typeof stored?.dataDirectory === "string" && stored.dataDirectory.trim()) { DATA_LOCATION_SOURCE = "pointer"; return resolve(stored.dataDirectory); }
-  if (process.env.DAYBRIDGE_DATA_DIR) { DATA_LOCATION_SOURCE = "environment"; return resolve(process.env.DAYBRIDGE_DATA_DIR); }
-  DATA_LOCATION_SOURCE = "default";
-  return DEFAULT_DATA_DIR;
-}
-let DATA_DIR = configuredDataDir();
+const BOOT_CONTEXT = (() => {
+  try { return bootstrapContext({appData:APP_DATA}); }
+  catch (error) {
+    const code = /^[a-z_]{1,80}$/i.test(error?.code || '') ? error.code : 'bootstrap_context_invalid';
+    process.stderr.write(`DAYBRIDGE_BOOTSTRAP_ERROR:${code}\n`);
+    throw error;
+  }
+})();
+const LOCATION_PATH = BOOT_CONTEXT.locationPath;
+const PROFILE_PATH = BOOT_CONTEXT.profilePath;
+let DATA_LOCATION_SOURCE = BOOT_CONTEXT.source;
+let DATA_DIR = BOOT_CONTEXT.dataDir;
 const PACKAGE_VALIDATION = process.env.DAYBRIDGE_PACKAGE_VALIDATION === "1";
 if (PACKAGE_VALIDATION && (PORT !== 0 || !process.env.DAYBRIDGE_DATA_DIR || DATA_DIR !== resolve(process.env.DAYBRIDGE_DATA_DIR))) {
   throw new Error("Package validation requires isolated environment data and an automatic port.");
@@ -848,7 +850,7 @@ async function dispatch(request, response, url, origin, body) {
       || url.pathname === "/api/calendar/connect" || url.pathname === "/api/calendar/oauth/callback")) {
       send(response, 409, {code: "package_validation_restricted", error: "This operation is disabled during package validation."}, origin); return;
     }
-    if (request.method === "GET" && url.pathname === "/api/health") { send(response, 200, await runtimeHealth({ identity: RUNTIME_IDENTITY, dataDir: DATA_DIR, sourceRoot: SOURCE_ROOT, locationPath: LOCATION_PATH, defaultDataDir: DEFAULT_DATA_DIR, envDataDir: process.env.DAYBRIDGE_DATA_DIR, profilePath: PROFILE_PATH, dataLocationSource: DATA_LOCATION_SOURCE, lastDelivery }), origin); return; }
+    if (request.method === "GET" && url.pathname === "/api/health") { send(response, 200, await runtimeHealth({ identity: RUNTIME_IDENTITY, dataDir: DATA_DIR, sourceRoot: SOURCE_ROOT, locationPath: LOCATION_PATH, defaultDataDir: DEFAULT_DATA_DIR, envDataDir: process.env.DAYBRIDGE_DATA_DIR, profilePath: PROFILE_PATH, runtimeKind: packageInfo.name === 'daybridge-bridge-runtime' ? 'bundled' : 'development', quick:url.searchParams.get('mode')==='liveness', dataLocationSource: DATA_LOCATION_SOURCE, lastDelivery }), origin); return; }
     if (request.method === "GET" && url.pathname === "/api/calendar/oauth/callback") { await handleCalendarCallback(url, response); return; }
     if (request.method === "GET" && url.pathname === "/api/calendar/status") { const result = await handleCalendarStatus(); send(response, result.status, result.body, origin); return; }
     if (request.method === "POST" && url.pathname === "/api/calendar/connect") { const result = await handleCalendarConnect(); send(response, result.status, result.body, origin); return; }
@@ -901,6 +903,12 @@ const server = createServer(async (request, response) => {
       }
     };
     const diagnostic = ["/api/health", "/api/storage-location", "/api/runtime-events", "/api/calendar/status", "/api/calendar/connect", "/api/calendar/oauth/callback"].includes(url.pathname);
+    if (!diagnostic) {
+      const current = bootstrapContext({appData:APP_DATA, env:{...process.env,DAYBRIDGE_EXPECTED_DATA_DIR:undefined}});
+      if (current.dataDir.toLowerCase() !== DATA_DIR.toLowerCase()) {
+        throw new RequestError(409,'pointer_runtime_mismatch','Storage selection changed; preserve existing data and restart the app.');
+      }
+    }
     if (diagnostic) await operation();
     else {
       const date = safeDate(body?.activityDate || body?.date || url.searchParams.get("date"))

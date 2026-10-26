@@ -95,6 +95,15 @@ fn health_body(response: &[u8]) -> Option<Vec<u8>> {
 }
 
 pub fn probe_bridge(endpoint: SocketAddr) -> BridgeProbe {
+    probe_validated(endpoint, valid_health)
+}
+
+pub fn probe_context(endpoint: SocketAddr, context: &crate::bridge_context::Context) -> BridgeProbe {
+    probe_validated(endpoint, |body| valid_health(body) && serde_json::from_slice::<serde_json::Value>(body)
+        .is_ok_and(|health| context.matches(&health)))
+}
+
+fn probe_validated(endpoint: SocketAddr, validate: impl Fn(&[u8]) -> bool) -> BridgeProbe {
     let timeout = Duration::from_millis(500);
     let Ok(mut stream) = TcpStream::connect_timeout(&endpoint, timeout) else {
         return BridgeProbe::Unavailable;
@@ -105,7 +114,7 @@ pub fn probe_bridge(endpoint: SocketAddr) -> BridgeProbe {
         return BridgeProbe::ForeignListener;
     }
     let request = format!(
-        "GET /api/health HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+        "GET /api/health?mode=liveness HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
         endpoint
     );
     if stream.write_all(request.as_bytes()).is_err() {
@@ -133,7 +142,7 @@ pub fn probe_bridge(endpoint: SocketAddr) -> BridgeProbe {
             Err(_) => return BridgeProbe::ForeignListener,
         }
     }
-    if health_body(&response).is_some_and(|body| valid_health(&body)) {
+    if health_body(&response).is_some_and(|body| validate(&body)) {
         BridgeProbe::Ready
     } else {
         BridgeProbe::ForeignListener

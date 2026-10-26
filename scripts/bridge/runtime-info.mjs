@@ -48,7 +48,7 @@ export async function readRuntimeConfiguration({ dataDir, profilePath }) {
   return { profile, explicitSink: Boolean(explicit), config: { schemaVersion: 1, ...configured, handoffSinkDir: typeof sink === "string" && sink.trim() ? resolve(sink.trim()) : null } };
 }
 
-export async function runtimeHealth({ identity, dataDir, sourceRoot, locationPath, defaultDataDir, envDataDir, profilePath, dataLocationSource, lastDelivery }) {
+export async function runtimeHealth({ identity, dataDir, sourceRoot, locationPath, defaultDataDir, envDataDir, profilePath, runtimeKind = 'development', quick = false, dataLocationSource, lastDelivery }) {
   const codes = [];
   let selected = null;
   try {
@@ -57,11 +57,14 @@ export async function runtimeHealth({ identity, dataDir, sourceRoot, locationPat
     else selected = pointer?.dataDirectory || envDataDir || defaultDataDir;
   } catch { codes.push("pointer_unreadable"); }
   if (selected && !await pathsMatch(selected, dataDir)) codes.push("pointer_runtime_mismatch");
+  if (quick) return { ...identity,status:'ok',dataDir,sourceRoot,locationPath,profilePath,runtimeKind,
+    logDirectory:join(dataDir,'logs'),dataLocationSource,
+    configurationMismatch:{detected:codes.length>0,codes} };
   let configuration;
   try { configuration = await readRuntimeConfiguration({ dataDir, profilePath }); }
   catch { configuration = { profile: await readRuntimeProfile(profilePath), config: {}, invalid: true }; codes.push("config_invalid"); }
   const { profile, config } = configuration;
-  if (profile.sourceRoot && !await pathsMatch(profile.sourceRoot, sourceRoot)) codes.push("profile_checkout_mismatch");
+  if (runtimeKind !== 'bundled' && profile.sourceRoot && !await pathsMatch(profile.sourceRoot, sourceRoot)) codes.push("profile_checkout_mismatch");
   const sink = config.handoffSinkDir || null;
   const recent = lastDelivery && await pathsMatch(lastDelivery.dataDir, dataDir) && (sink ? await pathsMatch(lastDelivery.sinkDir, sink) : !lastDelivery.sinkDir) ? lastDelivery : null;
   const state = configuration.invalid ? "configuration_invalid"
@@ -69,9 +72,9 @@ export async function runtimeHealth({ identity, dataDir, sourceRoot, locationPat
     : recent?.failed ? "delivery_failed"
     : recent?.pending ? "pending"
     : recent?.verifiedAt ? "connected" : "ready";
-  const configurationMismatch = { detected: codes.some(code => code.endsWith("_mismatch")), codes };
+  const configurationMismatch = { detected: codes.length > 0, codes };
   return {
-    ...identity, status: "ok", dataDir, sourceRoot, logDirectory: join(dataDir, "logs"), handoffSinkDir: sink,
+    ...identity, status: "ok", dataDir, sourceRoot, locationPath, profilePath, runtimeKind, logDirectory: join(dataDir, "logs"), handoffSinkDir: sink,
     connected: Boolean(sink) && !configuration.invalid, dataLocationSource, configurationMismatch,
     profile: { state: profile.state, ...(profile.code ? { code: profile.code } : {}) },
     handoffState: { state, profileState: profile.state, sinkConfigured: Boolean(sink), deliveryVerified: Boolean(recent?.verifiedAt && !recent.failed),

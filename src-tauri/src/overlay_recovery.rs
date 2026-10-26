@@ -52,8 +52,14 @@ pub struct Observation {
     pub activity: (u32, usize),
 }
 #[derive(Default)]
-pub struct Policy { pending_since: Option<u64>, config: Option<Config>, activity: Option<(u32, usize)> }
+pub struct Policy { pending_since: Option<u64>, config: Option<Config>, activity: Option<(u32, usize)>,
+    last_diagnostic: Option<Value>, last_diagnostic_at: u64 }
 impl Policy {
+    pub fn diagnostic(&mut self, now_ms: u64, state: Value) -> Option<Value> {
+        if self.last_diagnostic.as_ref() != Some(&state) || now_ms.saturating_sub(self.last_diagnostic_at) >= 60_000 {
+            self.last_diagnostic = Some(state.clone()); self.last_diagnostic_at = now_ms; Some(state)
+        } else { None }
+    }
     pub fn tick(&mut self, now_ms: u64, config: Config, seen: Observation) -> bool {
         if self.config != Some(config) || self.activity != Some(seen.activity) {
             self.pending_since = None;
@@ -74,7 +80,21 @@ impl Policy {
 #[cfg(windows)]
 pub mod native {
     use super::Observation;
-    use windows::{core::BOOL, Win32::{Foundation::{HWND, LPARAM, RECT}, Graphics::{Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED}, Gdi::GetWindowRgnBox}, UI::{Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO}, WindowsAndMessaging::*}}};
+    use windows::{core::BOOL, Win32::{Foundation::{HWND, LPARAM, RECT}, Graphics::{Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED}, Gdi::{GetWindowRgnBox, GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST}}, UI::{Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO}, WindowsAndMessaging::*}}};
+
+    fn fullscreen_foreground(hwnd: HWND) -> bool {
+        if hwnd.is_invalid() { return false; }
+        let mut pid=0;
+        unsafe { GetWindowThreadProcessId(hwnd,Some(&mut pid)); }
+        if pid==std::process::id() { return false; }
+        let mut rect=RECT::default();
+        let mut monitor=MONITORINFO { cbSize:std::mem::size_of::<MONITORINFO>() as u32,..Default::default() };
+        unsafe {
+            if GetWindowRect(hwnd,&mut rect).is_err() || !GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&mut monitor).as_bool() { return false; }
+        }
+        rect.left<=monitor.rcMonitor.left && rect.top<=monitor.rcMonitor.top
+            && rect.right>=monitor.rcMonitor.right && rect.bottom>=monitor.rcMonitor.bottom
+    }
 
     fn intersects(a: RECT, b: RECT) -> bool {
         a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
@@ -89,7 +109,7 @@ pub mod native {
         }
         Some(rect)
     }
-    struct Scan { overlay: HWND, own_pid: u32, bounds: RECT, before_overlay: bool, blocked: bool, last_topmost: Option<HWND> }
+    struct Scan { overlay: HWND, own_pid: u32, bounds: RECT, before_overlay: bool, blocked: bool, occluded: bool, last_topmost: Option<HWND> }
     unsafe extern "system" fn inspect(hwnd: HWND, context: LPARAM) -> BOOL {
         let scan = &mut *(context.0 as *mut Scan);
         if hwnd == scan.overlay { scan.before_overlay = false; return true.into(); }
@@ -101,26 +121,39 @@ pub mod native {
         let mut pid = 0;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
         if scan.before_overlay && pid != scan.own_pid && bounds(hwnd).is_some_and(|b| intersects(scan.bounds, b)) {
-            scan.blocked = true;
+            scan.occluded = true;
+            // Notifications and other topmost tools keep priority. Ordinary
+            // application windows must not permanently prevent topmost repair.
+            if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as isize != 0 { scan.blocked = true; }
         }
         true.into()
     }
     fn scan(hwnd: HWND, own_pid: u32) -> Result<Scan, String> {
         let rect = bounds(hwnd).ok_or("위젯 영역을 확인하지 못했습니다.")?;
-        let mut state = Scan { overlay: hwnd, own_pid, bounds: rect, before_overlay: true, blocked: false, last_topmost: None };
+        let mut state = Scan { overlay: hwnd, own_pid, bounds: rect, before_overlay: true, blocked: false, occluded: false, last_topmost: None };
         unsafe { EnumWindows(Some(inspect), LPARAM((&mut state as *mut Scan) as isize)).map_err(|e| e.to_string())?; }
         Ok(state)
     }
     pub fn observe(hwnd: HWND, off_screen: bool, settings_open: bool) -> Result<Observation, String> {
+        Ok(observe_detailed(hwnd, off_screen, settings_open)?.0)
+    }
+    pub fn observe_detailed(hwnd: HWND, off_screen: bool, settings_open: bool) -> Result<(Observation, serde_json::Value), String> {
         let mut input = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, ..Default::default() };
         let input_known = unsafe { GetLastInputInfo(&mut input).as_bool() };
         let foreground = unsafe { GetForegroundWindow() };
         let minimized = unsafe { IsIconic(hwnd).as_bool() };
         let topmost = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } & WS_EX_TOPMOST.0 as isize != 0;
-        let needs_repair = !unsafe { IsWindowVisible(hwnd).as_bool() } || !topmost || off_screen;
-        let blocked = settings_open || minimized || !input_known || foreground.is_invalid()
-            || (needs_repair && scan(hwnd, std::process::id())?.blocked);
-        Ok(Observation { needs_repair, blocked, activity: (input.dwTime, foreground.0 as usize) })
+        let visible = unsafe { IsWindowVisible(hwnd).as_bool() };
+        let scanned = scan(hwnd, std::process::id())?;
+        let mut cloaked=0u32;
+        unsafe { let _=DwmGetWindowAttribute(hwnd,DWMWA_CLOAKED,(&mut cloaked as *mut u32).cast(),4); }
+        let needs_repair = !visible || !topmost || off_screen || scanned.occluded;
+        let fullscreen=fullscreen_foreground(foreground);
+        let blocked = settings_open || minimized || !input_known || foreground.is_invalid() || cloaked != 0 || scanned.blocked || fullscreen;
+        let state=serde_json::json!({"visible":visible,"topmost":topmost,"minimized":minimized,"offScreen":off_screen,
+            "cloaked":cloaked!=0,"occluded":scanned.occluded,"notificationBlocked":scanned.blocked,
+            "settingsOpen":settings_open,"fullscreenBlocked":fullscreen,"inputKnown":input_known,"needsRepair":needs_repair,"blocked":blocked});
+        Ok((Observation { needs_repair, blocked, activity: (input.dwTime, foreground.0 as usize) },state))
     }
     pub fn restore(hwnd: HWND) -> Result<bool, String> {
         restore_for_process(hwnd, std::process::id())
@@ -128,28 +161,93 @@ pub mod native {
     fn restore_for_process(hwnd: HWND, own_pid: u32) -> Result<bool, String> {
         let scan = scan(hwnd, own_pid)?;
         if scan.blocked || unsafe { IsIconic(hwnd).as_bool() } { return Ok(false); }
-        let already_topmost = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } & WS_EX_TOPMOST.0 as isize != 0;
-        let mut flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
-        if already_topmost { flags |= SWP_NOZORDER; }
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
         // Restore a lost topmost flag behind existing topmost windows, including
         // non-activating notifications. Healthy windows never enter this path.
-        let after = if already_topmost { None } else { Some(scan.last_topmost.unwrap_or(HWND_TOPMOST)) };
-        unsafe { SetWindowPos(hwnd, after, 0, 0, 0, 0, flags).map_err(|e| e.to_string())?; }
+        // An ordinary HWND as insert-after does not promote a window into the
+        // topmost band. Explicit promotion is necessary before restoring order.
+        unsafe { SetWindowPos(hwnd,Some(HWND_TOPMOST),0,0,0,0,flags).map_err(|e|e.to_string())?; }
+        if unsafe { GetWindowLongPtrW(hwnd,GWL_EXSTYLE) } & WS_EX_TOPMOST.0 as isize == 0 {
+            // Background SetWindowPos can return success without changing bands.
+            // Windows guarantees that an owned window stays above its topmost
+            // owner. Use a hidden, nonactivating owner only for that transition,
+            // restore the original owner, and verify the resulting native flag.
+            promote_via_owner(hwnd)?;
+        }
+        if let Some(after)=scan.last_topmost {
+            unsafe { SetWindowPos(hwnd,Some(after),0,0,0,0,flags).map_err(|e|e.to_string())?; }
+        }
+        if unsafe { GetWindowLongPtrW(hwnd,GWL_EXSTYLE) } & WS_EX_TOPMOST.0 as isize == 0 {
+            return Err("위젯 맨 위 표시 속성 복구를 확인하지 못했습니다.".into());
+        }
         Ok(true)
+    }
+
+    fn promote_via_owner(hwnd: HWND) -> Result<(), String> {
+        use windows::core::w;
+        unsafe {
+            let previous = GetWindow(hwnd, GW_OWNER).unwrap_or_default();
+            let owner = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                w!("STATIC"), w!(""), WS_POPUP, 0, 0, 0, 0, None, None, None, None)
+                .map_err(|error| error.to_string())?;
+            SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner.0 as isize);
+            let attached = GetWindow(hwnd, GW_OWNER).ok() == Some(owner);
+            let transition = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, previous.0 as isize);
+            let restored = GetWindow(hwnd, GW_OWNER).unwrap_or_default() == previous;
+            // Never destroy a temporary owner while the actual widget is owned
+            // by it: destruction would also destroy its owned window.
+            if restored { let _ = DestroyWindow(owner); }
+            if !attached || !restored { return Err("위젯 창 소유권 복구를 확인하지 못했습니다.".into()); }
+            transition.map_err(|error| error.to_string())?;
+        }
+        Ok(())
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
         use windows::core::w;
+        unsafe extern "system" fn fixture_proc(hwnd: HWND, msg: u32, wp: windows::Win32::Foundation::WPARAM, lp: LPARAM) -> windows::Win32::Foundation::LRESULT {
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
+        fn fixture_class() -> windows::core::PCWSTR {
+            static CLASS: std::sync::Once = std::sync::Once::new();
+            CLASS.call_once(|| unsafe {
+                let class = WNDCLASSW { lpfnWndProc: Some(fixture_proc), lpszClassName: w!("DaybridgeRecoveryFixture"), ..Default::default() };
+                assert_ne!(RegisterClassW(&class), 0);
+            });
+            w!("DaybridgeRecoveryFixture")
+        }
+        #[test]
+        fn ordinary_occlusion_does_not_permanently_block_topmost_repair() {
+            unsafe {
+                let overlay=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,fixture_class(),w!("Isolated widget"),WS_POPUP,
+                    -28000,-28000,100,100,None,None,None,None).unwrap();
+                let ordinary=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,fixture_class(),w!("Isolated ordinary window"),WS_POPUP,
+                    -28000,-28000,100,100,None,None,None,None).unwrap();
+                SetWindowPos(overlay,Some(HWND_TOP),0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW).unwrap();
+                SetWindowPos(ordinary,Some(HWND_TOP),0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW).unwrap();
+                let foreground=GetForegroundWindow();
+                let before=scan(overlay,0).unwrap();
+                let permitted=before.occluded&&!before.blocked;
+                let restored=restore_for_process(overlay,0).unwrap();
+                let topmost=GetWindowLongPtrW(overlay,GWL_EXSTYLE)&WS_EX_TOPMOST.0 as isize!=0;
+                let owner_unchanged=GetWindow(overlay,GW_OWNER).unwrap_or_default().is_invalid();
+                let focus_unchanged=GetForegroundWindow()==foreground;
+                let _=DestroyWindow(ordinary);let _=DestroyWindow(overlay);
+                assert!(permitted&&restored&&topmost&&owner_unchanged&&focus_unchanged,"permitted={permitted}, restored={restored}, topmost={topmost}, owner={owner_unchanged}, focus={focus_unchanged}");
+            }
+        }
         #[test]
         fn nonactivating_notification_blocks_recovery_and_keeps_its_order() {
             unsafe {
                 let overlay = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
-                    w!("STATIC"), w!("Daybridge isolated fixture"), WS_POPUP,
+                    fixture_class(), w!("Daybridge isolated fixture"), WS_POPUP,
                     -30000, -30000, 100, 100, None, None, None, None).unwrap();
                 let toast = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
-                    w!("STATIC"), w!("Notification fixture"), WS_POPUP,
+                    fixture_class(), w!("Notification fixture"), WS_POPUP,
                     -30000, -30000, 100, 100, None, None, None, None).unwrap();
                 for hwnd in [overlay, toast] { SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW).unwrap(); }
@@ -172,6 +270,16 @@ pub mod native {
 mod tests {
     use super::*;
     fn repair() -> Observation { Observation { needs_repair: true, ..Default::default() } }
+    #[test]
+    fn diagnostic_changes_and_quiet_heartbeats_do_not_change_recovery_timing() {
+        let mut p=Policy::default();let state=json!({"visible":true,"topmost":false});
+        assert!(p.diagnostic(0,state.clone()).is_some());
+        assert!(p.diagnostic(1,state.clone()).is_none());
+        assert!(!p.tick(0,Config::default(),repair()));
+        assert!(p.diagnostic(60_000,state).is_some());
+        assert!(p.tick(10_000,Config::default(),repair()));
+        assert!(p.diagnostic(60_001,json!({"visible":true,"topmost":true})).is_some());
+    }
     #[test]
     fn healthy_widget_never_moves_at_a_timer_boundary() {
         let mut policy = Policy::default();

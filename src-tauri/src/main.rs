@@ -2,6 +2,7 @@
 
 use serde_json::json;
 mod bridge_health;
+mod bridge_context;
 mod bridge_recovery;
 mod bridge_runtime;
 mod package_validation;
@@ -244,7 +245,14 @@ fn bridge_endpoint() -> SocketAddr {
 }
 
 fn bridge_is_reachable() -> bool {
-    bridge_health::bridge_is_reachable_at(bridge_endpoint())
+    let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else { return false; };
+    let Ok(exe) = std::env::current_exe() else { return false; };
+    let Some(parent) = exe.parent() else { return false; };
+    let runtime = if cfg!(debug_assertions) { parent.join("bridge-runtime") }
+        else { local.join("Programs/Daybridge/bridge-runtime") };
+    if !runtime.exists() && cfg!(debug_assertions) { return bridge_health::bridge_is_reachable_at(bridge_endpoint()); }
+    bridge_context::Context::load(&local, &runtime).is_ok_and(|context|
+        bridge_health::probe_context(bridge_endpoint(), &context) == bridge_health::BridgeProbe::Ready)
 }
 
 #[cfg(windows)]
@@ -314,9 +322,11 @@ fn start_local_bridge_locked(app: &tauri::AppHandle, replace_existing: bool) -> 
     let runtime = bridge_runtime::resolve_bridge_runtime(&resources, cfg!(debug_assertions))?;
     let script = runtime.script;
 
-    if bridge_is_reachable() {
+    if bridge_health::probe_bridge(bridge_endpoint()) == bridge_health::BridgeProbe::Ready {
         if !replace_existing {
-            return Ok(false);
+            if bridge_is_reachable() { return Ok(false); }
+            let _ = append_runtime_event(app, "bridge_context_mismatch", "{\"code\":\"data_or_runtime_context_mismatch\"}");
+            return Err("브리지의 자료·설정 경로가 현재 설치 환경과 다릅니다. 원본 자료를 보존한 상태로 다시 시작해 주세요.".into());
         }
         let stopped = stop_existing_local_bridge(&app, &script)?;
         if stopped == 0 {
@@ -351,19 +361,24 @@ fn start_local_bridge_locked(app: &tauri::AppHandle, replace_existing: bool) -> 
     }
 
     let mut command = Command::new(&runtime.node);
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).ok_or("bridge_local_data_unavailable")?;
+    let context = bridge_context::Context::load(&local, &runtime.working_directory)?;
     command
         .arg(&script)
+        .env("DAYBRIDGE_LOCATION_PATH", &context.pointer)
+        .env("DAYBRIDGE_EXPECTED_DATA_DIR", &context.data)
+        .env("MARU_ENV_PROFILE", &context.profile)
         .current_dir(&runtime.working_directory)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         // CREATE_NO_WINDOW keeps the background bridge from flashing a console at login.
         command.creation_flags(0x08000000);
     }
-    let child = command.spawn().map_err(|error| {
+    let mut child = command.spawn().map_err(|error| {
         let message = format!("로컬 브리지를 시작할 수 없습니다: {error}");
         let _ = append_runtime_event(
             app,
@@ -375,8 +390,23 @@ fn start_local_bridge_locked(app: &tauri::AppHandle, replace_existing: bool) -> 
     let _ = append_runtime_event(
         app,
         "bridge_autostart_spawned",
-        &json!({ "port": LOCAL_BRIDGE_PORT, "pid": child.id(), "runtimeSource": format!("{:?}", runtime.source) }).to_string(),
+        &json!({ "port": LOCAL_BRIDGE_PORT, "pid": child.id(), "runtimeSource": format!("{:?}", runtime.source),
+            "dataDirectory":context.data,"locationPath":context.pointer,"profilePath":context.profile }).to_string(),
     );
+
+    if let Some(stderr) = child.stderr.take() {
+        let app = app.clone();
+        thread::spawn(move || {
+            use std::io::{BufRead, BufReader};
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                if let Some(code) = line.strip_prefix("DAYBRIDGE_BOOTSTRAP_ERROR:") {
+                    if !code.is_empty() && code.len() <= 80 && code.bytes().all(|c| c.is_ascii_alphabetic() || c == b'_') {
+                        let _ = append_runtime_event(&app,"bridge_bootstrap_error",&json!({"code":code}).to_string());
+                    }
+                }
+            }
+        });
+    }
 
     // Give Node a short head start so the first WebView request does not race
     // the HTTP listener. A later poll still recovers if startup is slower.
@@ -732,6 +762,30 @@ fn remove_overlay_window_chrome(_app: &tauri::AppHandle, _window: &WebviewWindow
 }
 
 fn ensure_overlay_visible(app: &tauri::AppHandle, source: &str) -> Result<bool, String> {
+    let before=overlay_diagnostic(app);
+    let _=append_runtime_event(app,"overlay_visibility_requested",&json!({"source":source,"before":before}).to_string());
+    let result=apply_overlay_visibility(app);
+    let after=overlay_diagnostic(app);
+    match &result {
+        Ok(changed)=>{let _=append_runtime_event(app,"overlay_visibility_recovered",&json!({"source":source,"outcome":"applied","stateChanged":changed,"before":before,"after":after}).to_string());}
+        Err(error)=>{let _=append_runtime_event(app,"overlay_visibility_recovery_error",&json!({"source":source,"error":error,"before":before,"after":after}).to_string());}
+    }
+    result
+}
+
+fn overlay_diagnostic(app: &tauri::AppHandle) -> serde_json::Value {
+    #[cfg(windows)]
+    {
+        if let Some(window)=app.get_webview_window("overlay") {
+            if let Ok(hwnd)=window.hwnd() {
+                if let Ok((_,state))=overlay_recovery::native::observe_detailed(hwnd,overlay_is_off_screen(app,&window).unwrap_or(true),SETTINGS_MODAL_OPEN.load(Ordering::Relaxed)){return state;}
+            }
+        }
+    }
+    json!({"observationFailed":true})
+}
+
+fn apply_overlay_visibility(app: &tauri::AppHandle) -> Result<bool, String> {
     let window = app
         .get_webview_window("overlay")
         .ok_or_else(|| "오버레이 창을 찾을 수 없습니다.".to_string())?;
@@ -749,21 +803,13 @@ fn ensure_overlay_visible(app: &tauri::AppHandle, source: &str) -> Result<bool, 
     }
     window.show().map_err(|error| error.to_string())?;
     force_native_overlay_visible(&window)?;
+    #[cfg(windows)]
+    if !SETTINGS_MODAL_OPEN.load(Ordering::Relaxed) {
+        let hwnd=window.hwnd().map_err(|error| error.to_string())?;
+        let _=overlay_recovery::native::restore(hwnd)?;
+    }
     apply_overlay_taskbar_style(&window)?;
     let repositioned = restore_overlay_if_off_screen(app, &window)?;
-    if !was_visible || was_minimized || repositioned {
-        let _ = append_runtime_event(
-            app,
-            "overlay_visibility_recovered",
-            &json!({
-                "source": source,
-                "previouslyVisible": was_visible,
-                "previouslyMinimized": was_minimized,
-                "repositionedFromOffScreen": repositioned,
-            })
-            .to_string(),
-        );
-    }
     Ok(!was_visible || was_minimized || repositioned)
 }
 
@@ -781,12 +827,14 @@ fn overlay_is_off_screen(app: &tauri::AppHandle, window: &WebviewWindow) -> Resu
 
 fn automatic_overlay_recovery(app: &tauri::AppHandle, policy: &mut overlay_recovery::Policy, now_ms: u64) -> Result<(), String> {
     let config = *app.state::<overlay_recovery::Settings>().0.lock().map_err(|_| "위젯 복구 설정 잠금 오류")?;
-    if !config.enabled { policy.tick(now_ms, config, overlay_recovery::Observation::default()); return Ok(()); }
     let window = app.get_webview_window("overlay").ok_or("위젯 창 없음")?;
     #[cfg(windows)]
     {
         let hwnd = window.hwnd().map_err(|e| e.to_string())?;
-        let observation = overlay_recovery::native::observe(hwnd, overlay_is_off_screen(app, &window)?, SETTINGS_MODAL_OPEN.load(Ordering::Relaxed))?;
+        let (observation,state) = overlay_recovery::native::observe_detailed(hwnd, overlay_is_off_screen(app, &window)?, SETTINGS_MODAL_OPEN.load(Ordering::Relaxed))?;
+        if let Some(state)=policy.diagnostic(now_ms,json!({"enabled":config.enabled,"delaySeconds":config.delay_seconds,"window":state})) {
+            let _=append_runtime_event(app,"overlay_visibility_state",&state.to_string());
+        }
         if policy.tick(now_ms, config, observation) {
             let latest = *app.state::<overlay_recovery::Settings>().0.lock().map_err(|_| "위젯 복구 설정 잠금 오류")?;
             let current = overlay_recovery::native::observe(hwnd, overlay_is_off_screen(app, &window)?, SETTINGS_MODAL_OPEN.load(Ordering::Relaxed))?;
