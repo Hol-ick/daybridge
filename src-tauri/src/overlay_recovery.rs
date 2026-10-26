@@ -109,7 +109,7 @@ pub mod native {
         }
         Some(rect)
     }
-    struct Scan { overlay: HWND, own_pid: u32, bounds: RECT, before_overlay: bool, blocked: bool, occluded: bool, last_topmost: Option<HWND> }
+    struct Scan { overlay: HWND, own_pid: u32, bounds: RECT, before_overlay: bool, blocked: bool, occluded: bool }
     unsafe extern "system" fn inspect(hwnd: HWND, context: LPARAM) -> BOOL {
         let scan = &mut *(context.0 as *mut Scan);
         if hwnd == scan.overlay { scan.before_overlay = false; return true.into(); }
@@ -117,7 +117,6 @@ pub mod native {
         let mut cloaked = 0u32;
         let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&mut cloaked as *mut u32).cast(), 4);
         if cloaked != 0 { return true.into(); }
-        if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as isize != 0 { scan.last_topmost = Some(hwnd); }
         let mut pid = 0;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
         if scan.before_overlay && pid != scan.own_pid && bounds(hwnd).is_some_and(|b| intersects(scan.bounds, b)) {
@@ -131,7 +130,7 @@ pub mod native {
     }
     fn scan(hwnd: HWND, own_pid: u32) -> Result<Scan, String> {
         let rect = bounds(hwnd).ok_or("위젯 영역을 확인하지 못했습니다.")?;
-        let mut state = Scan { overlay: hwnd, own_pid, bounds: rect, before_overlay: true, blocked: false, occluded: false, last_topmost: None };
+        let mut state = Scan { overlay: hwnd, own_pid, bounds: rect, before_overlay: true, blocked: false, occluded: false };
         unsafe { EnumWindows(Some(inspect), LPARAM((&mut state as *mut Scan) as isize)).map_err(|e| e.to_string())?; }
         Ok(state)
     }
@@ -160,27 +159,26 @@ pub mod native {
         restore_for_process(hwnd, std::process::id())
     }
     fn restore_for_process(hwnd: HWND, own_pid: u32) -> Result<bool, String> {
-        let scan = scan(hwnd, own_pid)?;
-        if scan.blocked || unsafe { IsIconic(hwnd).as_bool() } { return Ok(false); }
+        let before = scan(hwnd, own_pid)?;
+        if before.blocked || unsafe { IsIconic(hwnd).as_bool() } { return Ok(false); }
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
-        // Restore a lost topmost flag behind existing topmost windows, including
-        // non-activating notifications. Healthy windows never enter this path.
-        // An ordinary HWND as insert-after does not promote a window into the
-        // topmost band. Explicit promotion is necessary before restoring order.
+        // Overlapping notifications have already deferred recovery. Never place
+        // the widget after an arbitrary topmost HWND: shell/helper windows can
+        // occupy another window band below ordinary applications.
         unsafe { SetWindowPos(hwnd,Some(HWND_TOPMOST),0,0,0,0,flags).map_err(|e|e.to_string())?; }
-        if unsafe { GetWindowLongPtrW(hwnd,GWL_EXSTYLE) } & WS_EX_TOPMOST.0 as isize == 0 {
+        if unsafe { GetWindowLongPtrW(hwnd,GWL_EXSTYLE) } & WS_EX_TOPMOST.0 as isize == 0 || scan(hwnd,own_pid)?.occluded {
             // Background SetWindowPos can return success without changing bands.
             // Windows guarantees that an owned window stays above its topmost
             // owner. Use a hidden, nonactivating owner only for that transition,
             // restore the original owner, and verify the resulting native flag.
             promote_via_owner(hwnd)?;
         }
-        if let Some(after)=scan.last_topmost {
-            unsafe { SetWindowPos(hwnd,Some(after),0,0,0,0,flags).map_err(|e|e.to_string())?; }
-        }
         if unsafe { GetWindowLongPtrW(hwnd,GWL_EXSTYLE) } & WS_EX_TOPMOST.0 as isize == 0 {
             return Err("위젯 맨 위 표시 속성 복구를 확인하지 못했습니다.".into());
         }
+        let after=scan(hwnd,own_pid)?;
+        if after.blocked { return Ok(false); }
+        if after.occluded { return Err("위젯 앞쪽 표시 복구를 확인하지 못했습니다.".into()); }
         Ok(true)
     }
 
@@ -235,10 +233,11 @@ pub mod native {
                 let permitted=before.occluded&&!before.blocked;
                 let restored=restore_for_process(overlay,0).unwrap();
                 let topmost=GetWindowLongPtrW(overlay,GWL_EXSTYLE)&WS_EX_TOPMOST.0 as isize!=0;
+                let no_occlusion=!scan(overlay,0).unwrap().occluded;
                 let owner_unchanged=GetWindow(overlay,GW_OWNER).unwrap_or_default().is_invalid();
                 let focus_unchanged=GetForegroundWindow()==foreground;
                 let _=DestroyWindow(ordinary);let _=DestroyWindow(overlay);
-                assert!(permitted&&restored&&topmost&&owner_unchanged&&focus_unchanged,"permitted={permitted}, restored={restored}, topmost={topmost}, owner={owner_unchanged}, focus={focus_unchanged}");
+                assert!(permitted&&restored&&topmost&&no_occlusion&&owner_unchanged&&focus_unchanged,"permitted={permitted}, restored={restored}, topmost={topmost}, noOcclusion={no_occlusion}, owner={owner_unchanged}, focus={focus_unchanged}");
             }
         }
         #[test]

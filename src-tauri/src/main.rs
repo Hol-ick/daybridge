@@ -161,7 +161,10 @@ fn start_process_keep_alive(app: &tauri::AppHandle) -> Result<(), String> {
         .map_err(|error| format!("실행 파일 경로를 확인할 수 없습니다: {error}"))?;
     let script_path = app_data_file(app, KEEP_ALIVE_SCRIPT_FILE)?;
     let exit_marker = app_data_file(app, EXPLICIT_EXIT_MARKER_FILE)?;
+    // The PowerShell supervisor is a separate writer. It must not append to
+    // the native process file protected by an in-process Rust mutex.
     let event_log = runtime_log_path(app)
+        .map(|path| path.with_file_name("keep-alive-events.ndjson"))
         .ok_or_else(|| "위젯 런타임 로그 경로를 확인할 수 없습니다.".to_string())?;
 
     if let Some(parent) = script_path.parent() {
