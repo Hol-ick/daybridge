@@ -122,9 +122,10 @@ pub mod native {
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
         if scan.before_overlay && pid != scan.own_pid && bounds(hwnd).is_some_and(|b| intersects(scan.bounds, b)) {
             scan.occluded = true;
-            // Notifications and other topmost tools keep priority. Ordinary
+            // Notifications and nonactivating/tool windows keep priority. Ordinary
             // application windows must not permanently prevent topmost repair.
-            if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as isize != 0 { scan.blocked = true; }
+            let notification_styles=(WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) as isize;
+            if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & notification_styles != 0 { scan.blocked = true; }
         }
         true.into()
     }
@@ -225,7 +226,7 @@ pub mod native {
             unsafe {
                 let overlay=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,fixture_class(),w!("Isolated widget"),WS_POPUP,
                     -28000,-28000,100,100,None,None,None,None).unwrap();
-                let ordinary=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,fixture_class(),w!("Isolated ordinary window"),WS_POPUP,
+                let ordinary=CreateWindowExW(WINDOW_EX_STYLE::default(),fixture_class(),w!("Isolated ordinary window"),WS_POPUP,
                     -28000,-28000,100,100,None,None,None,None).unwrap();
                 SetWindowPos(overlay,Some(HWND_TOP),0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW).unwrap();
                 SetWindowPos(ordinary,Some(HWND_TOP),0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW).unwrap();
@@ -238,6 +239,21 @@ pub mod native {
                 let focus_unchanged=GetForegroundWindow()==foreground;
                 let _=DestroyWindow(ordinary);let _=DestroyWindow(overlay);
                 assert!(permitted&&restored&&topmost&&owner_unchanged&&focus_unchanged,"permitted={permitted}, restored={restored}, topmost={topmost}, owner={owner_unchanged}, focus={focus_unchanged}");
+            }
+        }
+        #[test]
+        fn non_topmost_notification_also_defers_a_lost_band_repair() {
+            unsafe {
+                let overlay=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,fixture_class(),w!("Isolated lost widget"),WS_POPUP,
+                    -31000,-31000,100,100,None,None,None,None).unwrap();
+                let toast=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,fixture_class(),w!("Isolated notification"),WS_POPUP,
+                    -31000,-31000,100,100,None,None,None,None).unwrap();
+                for hwnd in [overlay,toast] { SetWindowPos(hwnd,Some(HWND_TOP),0,0,0,0,
+                    SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW).unwrap(); }
+                let before=scan(overlay,0).unwrap();
+                let deferred=!restore_for_process(overlay,0).unwrap();
+                let _=DestroyWindow(toast);let _=DestroyWindow(overlay);
+                assert!(before.occluded&&before.blocked&&deferred);
             }
         }
         #[test]
