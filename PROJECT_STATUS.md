@@ -14,7 +14,7 @@ Native startup passes the selected data/pointer/profile context explicitly and r
 
 Affected verification: 64 native tests; 30 distinct focused Node cases including the bootstrap failure diagnostic; strict type checking; frontend production build; ten installer payload execution checks. A controlled termination of only the owned bridge recovered automatically in 7928ms, preserving the app process, data context and all four schedule blocks. Three simultaneous schedule reads after recovery completed in 453ms each. These are local results, not Windows reboot/login evidence.
 
-Automatic screen selection does not expose this frameless tool window. Final user confirmation of the current widget, expansion and Ctrl+D is pending. The broad historical reliability goal remains active. See [the scoped worklog](worklogs/2026-10-26_visibility-context.md).
+The user confirmed that the 0.2.203 widget is visible, expands normally and opens the memo archive with Ctrl+D. User acceptance for this scoped operational repair is complete; automated screenshot capture remains unavailable for this frameless tool window. Windows-login verification and the broad historical reliability goal remain separate and active. See [the scoped worklog](worklogs/2026-10-26_visibility-context.md).
 
 ## Reliability improvement checkpoint — 2026-10-01
 

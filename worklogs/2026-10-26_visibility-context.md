@@ -25,6 +25,6 @@ Final operating result: 0.2.203 from d337760 was installed after signature verif
 
 The live native state is visible/topmost/unoccluded/on-screen. Four heartbeat observations had no unnecessary automatic repair or native recovery errors. A forced termination of only the owned bundled bridge was followed by automatic recovery in 7928ms, with the same app process and explicit data context. Three post-recovery schedule reads returned all four blocks in 453ms each. A real diagnostic request is persisted in both bridge log formats. Optional legacy board reads return 404 because there is no current-day board; schedule reads remain successful, and no empty board was synthesized over user data.
 
-- [ ] Latest user-visible widget/expansion/Ctrl+D confirmation: requested because the screen tool does not enumerate the frameless tool window. Earlier user acceptance is not substituted for this version.
+- [x] Latest user-visible widget/expansion/Ctrl+D confirmation: the user reported all three normal on 0.2.203. This is current-version user acceptance; automated screenshot capture was not performed. The scoped operational repair is accepted.
 
 No Windows reboot/logoff, public release or paid Actions execution was performed. Source fixes are local commits; the broader historical Windows-login reliability goal is not complete. Program-only rollback backups and both source-store snapshots remain private and intact.
