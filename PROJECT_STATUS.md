@@ -1,8 +1,20 @@
 # Daybridge Project Status
 
 - Status: active
-- Last updated: 2026-10-01 KST
+- Last updated: 2026-10-26 KST
 - Repository: https://github.com/Hol-ick/daybridge
+
+## Operational reliability checkpoint — 2026-10-26
+
+The installed local application is **0.2.203**, built from `d337760c44f74b4aa7df659542c986ba7287838f`. Installation signature and extracted-payload hash match, startup registration targets the canonical installed executable, and the bundled bridge belongs to that process. This is a locally signed operational deployment; no paid Actions run or public release was initiated.
+
+Visibility recovery now verifies actual occlusion after changing native order, avoids ordering behind arbitrary shell/helper windows, and defers to notifications, full-screen applications, settings and active input. The healthy operational widget remained visible/topmost/unoccluded across four heartbeat observations with zero unnecessary recoveries. Native and process-supervisor streams are separate. Two malformed historical lines were archived with all original bytes intact; current native JSON lines and bridge structured/human-readable diagnostic writes are verified.
+
+Native startup passes the selected data/pointer/profile context explicitly and rejects mismatched bootstrap/readiness/store access. Packaged runtime identity is distinct from the development checkout. The previously active alternate store was preserved, and its current-day block, two acknowledgement events, projections, outbox and idempotency receipts were reconciled into the selected store. The resulting schedule has four blocks; original settings and memo files remain preserved. Browser verification retained three table files and four user values.
+
+Affected verification: 64 native tests; 30 distinct focused Node cases including the bootstrap failure diagnostic; strict type checking; frontend production build; ten installer payload execution checks. A controlled termination of only the owned bridge recovered automatically in 7928ms, preserving the app process, data context and all four schedule blocks. Three simultaneous schedule reads after recovery completed in 453ms each. These are local results, not Windows reboot/login evidence.
+
+Automatic screen selection does not expose this frameless tool window. Final user confirmation of the current widget, expansion and Ctrl+D is pending. The broad historical reliability goal remains active. See [the scoped worklog](worklogs/2026-10-26_visibility-context.md).
 
 ## Reliability improvement checkpoint — 2026-10-01
 
