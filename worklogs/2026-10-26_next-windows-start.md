@@ -1,0 +1,11 @@
+# Next Windows restart verification — 2026-10-26
+
+The user requested preparation for the next normal Windows restart, with no reboot now. Current operating acceptance of 0.2.203 remains valid for this session; Windows-login and post-restart screen acceptance remain unverified.
+
+- [x] Preserve the current app, memos, settings and Run registration. Save a new private boot/session baseline and trusted minimum version/payload/path identities.
+- [x] Prepare a read-only checker that requires a later Windows boot and a fresh interactive login before inspecting installed ownership, startup configuration, bundled bridge, data/pointer/profile/runtime identity, native initialization/mount/hotkey logs and live widget metadata. Newer versions require receipt review; no downgrade or old recovery script is allowed.
+- [x] Exercise seven sanitized decision fixtures: current boot, no interactive login, known-version success without a pixel claim, old/changed payload or wrong ownership/data/log/startup state, notification deferral, newer-version review, and startup grace. Current-boot dry run leaves the baseline and five selected user/configuration files unchanged. The complete live read-only collector was exercised behind an in-memory historical gate and correctly refused to claim a real new-login success.
+- [x] Save and re-read the active `daybridge-windows` heartbeat for this chat at a 15-minute cadence. Waiting and temporarily deferred states stay quiet; meaningful new-start results are delivered once and the follow-up is then paused/deleted. Local execution requires the desktop app to be running and the project to remain accessible.
+- [ ] Observe the next real Windows restart and new interactive login. Keep automatic native evidence separate from actual post-restart widget/tray confirmation.
+
+Machine-private artifacts: `next-restart-state.json`, `restart-check.py`, `check-operational-restart.ps1`, `test-restart-check.py`, `restart-preparation-verification.json` and `restart-monitor-verification.json`. The old login checker is not the next-restart entry point. No app launch/termination, logoff/reboot, data move/delete, Run edit, public release or paid Actions run was performed for this preparation.
