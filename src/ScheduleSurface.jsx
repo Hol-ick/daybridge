@@ -15,6 +15,7 @@ import { DEFAULT_SCHEDULE_SETTINGS, normalizeScheduleSettings } from "./schedule
 import { setAppearance, useAppearance } from "./appearance/theme-store.js";
 import WindowChrome from "./appearance/WindowChrome.jsx";
 import { saveRecoveryPreferences } from "./overlay-recovery/preferences.mjs";
+import { resolveNowFocus } from "./schedule/scheduler.js";
 
 const BRIDGE_URL = "http://127.0.0.1:39393";
 const OVERLAY_PRIVACY_KEY = "daybridge.overlay-private.v1";
@@ -80,9 +81,11 @@ export default function ScheduleSurface() {
   const [overlayMagnetPulse, setOverlayMagnetPulse] = useState(false);
   const [privateMode, setPrivateMode] = useState(initialPrivateMode);
   const [notice, setNotice] = useState("");
-  const pendingReports = useRef(new Set());
+  const pendingReports = useRef(/** @type {Map<string, {version: number, status: string}>} */ (new Map()));
+  const reportVersion = useRef(0);
   const blockReportQueue = useRef(Promise.resolve());
   const [pendingReportIds, setPendingReportIds] = useState(/** @type {string[]} */ ([]));
+  const [optimisticStatuses, setOptimisticStatuses] = useState(/** @type {Record<string, import('./schedule/types').ScheduleBlock['status']>} */ ({}));
   const [refreshingWidget, setRefreshingWidget] = useState(false);
   const [dailyDefaultsDraft, setDailyDefaultsDraft] = useState(/** @type {import("./schedule/types").Routine[]} */ ([]));
   const [dailyDefaultsLoaded, setDailyDefaultsLoaded] = useState(false);
@@ -298,7 +301,7 @@ export default function ScheduleSurface() {
   }, [surface]);
 
   const reportBlock = useCallback(async (/** @type {string} */ blockId, /** @type {string} */ status) => {
-    if (pendingReports.current.has(blockId)) return false;
+    if (pendingReports.current.get(blockId)?.status === status) return false;
     const displayedDate = typeof schedule?.date === "string" ? schedule.date : "";
     // The midnight refresh and the user's click can overlap. Never send an
     // action for a card rendered from a different day's schedule.
@@ -310,8 +313,10 @@ export default function ScheduleSurface() {
       void loadSchedule({ quiet: true });
       return false;
     }
-    pendingReports.current.add(blockId);
-    setPendingReportIds([...pendingReports.current]);
+    const version = ++reportVersion.current;
+    pendingReports.current.set(blockId, { version, status });
+    setPendingReportIds([...pendingReports.current.keys()]);
+    setOptimisticStatuses(previous => ({ ...previous, [blockId]: /** @type {import('./schedule/types').ScheduleBlock['status']} */ (status) }));
     try {
       const sending = blockReportQueue.current.catch(() => {}).then(async () => readJson(await fetchBridge(`${BRIDGE_URL}/api/schedule/block-report`, {
         method: "POST",
@@ -324,10 +329,7 @@ export default function ScheduleSurface() {
       const result = await sending;
       setSchedule(result.schedule);
       setNowFocus(result.nowFocus);
-      const autoStartedTitle = typeof result?.autoStarted?.title === "string" ? result.autoStarted.title : "";
-      setNotice(savedNotice(status === "completed"
-        ? (autoStartedTitle ? `${autoStartedTitle}을 진행 중으로 바꿨어요` : "집중 시간을 완료했어요")
-        : "이 작업은 다음 계획으로 넘겼어요", result));
+      setNotice("");
       recordRuntimeEvent("schedule_block_reported", { date: activityDate, blockId, status, autoStartedBlockId: result?.autoStarted?.id || null });
       if (result.board) applyBoard(result.board);
       else void refresh();
@@ -337,8 +339,12 @@ export default function ScheduleSurface() {
       setNotice("진행 상태를 저장하지 못했어요");
       return false;
     } finally {
-      pendingReports.current.delete(blockId);
-      setPendingReportIds([...pendingReports.current]);
+      // An older reply must not erase a later click on the same card.
+      if (pendingReports.current.get(blockId)?.version === version) {
+        pendingReports.current.delete(blockId);
+        setPendingReportIds([...pendingReports.current.keys()]);
+        setOptimisticStatuses(previous => { const next = { ...previous }; delete next[blockId]; return next; });
+      }
     }
   }, [activityDate, applyBoard, loadSchedule, refresh, schedule]);
 
@@ -483,6 +489,14 @@ export default function ScheduleSurface() {
     }
   }, [activityDate, dailyDefaultsDraft, dailyDefaultsLoaded, loadSchedule, scheduleSettingsDraft, storageDirectoryDraft, surface]);
 
+  const displayedSchedule = useMemo(() => {
+    if (!schedule || !Object.keys(optimisticStatuses).length) return schedule;
+    return { ...schedule, blocks: schedule.blocks.map(block => optimisticStatuses[block.id]
+      ? { ...block, status: optimisticStatuses[block.id] } : block) };
+  }, [schedule, optimisticStatuses]);
+  const displayedNowFocus = useMemo(() => displayedSchedule && displayedSchedule !== schedule
+    ? resolveNowFocus(displayedSchedule, `${new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 19)}+09:00`)
+    : nowFocus, [displayedSchedule, schedule, nowFocus]);
   const selectedQuest = useMemo(() => board?.quests?.find((quest) => quest.id === expandedQuestId) || null, [board?.quests, expandedQuestId]);
   useEffect(() => {
     if (!isTauri()) return;
@@ -494,8 +508,8 @@ export default function ScheduleSurface() {
   if (surface === "archive") return <MemoArchivePanel onClose={async() => { if(isTauri()) await invoke("close_memo_archive"); else window.close(); }} onAddTask={addManualTask} />;
   if (surface === "overlay") {
     return <NowFocusOverlay
-      schedule={schedule}
-      nowFocus={nowFocus}
+      schedule={displayedSchedule}
+      nowFocus={displayedNowFocus}
       privateMode={privateMode}
       onReportBlock={(blockId, status) => { void reportBlock(blockId, status); }}
       pendingReportIds={pendingReportIds}
@@ -532,8 +546,8 @@ export default function ScheduleSurface() {
 
   return <><WindowChrome/><div className={styles.shell}>
     <ScheduleDashboard
-      schedule={schedule}
-      nowFocus={nowFocus}
+      schedule={displayedSchedule}
+      nowFocus={displayedNowFocus}
       calendarCoverage={calendarCoverage}
       calendarConnection={calendarConnection}
       onOpenQuest={toggleQuest}

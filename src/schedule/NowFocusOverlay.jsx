@@ -168,7 +168,6 @@ function OverlayScheduleItem({ block, reporting = false, privateMode, onMove, ca
   const draggable = !reporting && actionable && (typeof onMove === "function" || canDiscard);
   const clickable = kind === "focus" && typeof onStatusChange === "function";
   const handleKeyDown = (/** @type {import("react").KeyboardEvent<HTMLLIElement>} */ event) => {
-    if (reporting) return;
     if (draggable && ["ArrowUp", "ArrowDown"].includes(event.key)) {
       event.preventDefault();
       onKeyboardMove?.(block.id, event.key);
@@ -180,7 +179,7 @@ function OverlayScheduleItem({ block, reporting = false, privateMode, onMove, ca
     }
   };
   const handleClick = (/** @type {import("react").MouseEvent<HTMLLIElement>} */ event) => {
-    if (!clickable || reporting) return;
+    if (!clickable) return;
     if (suppressClickRef.current) {
       event.preventDefault();
       suppressClickRef.current = false;
@@ -202,7 +201,6 @@ function OverlayScheduleItem({ block, reporting = false, privateMode, onMove, ca
       data-status={status || "planned"}
       role={clickable ? "button" : undefined}
       aria-busy={reporting || undefined}
-      aria-disabled={reporting || undefined}
       aria-label={clickable ? `${title} · ${blockStatusLabel(status)} · 클릭하여 상태 변경` : title}
       tabIndex={clickable ? 0 : undefined}
       onKeyDown={handleKeyDown}
@@ -213,7 +211,7 @@ function OverlayScheduleItem({ block, reporting = false, privateMode, onMove, ca
     >
       <div className={styles.compactBlockTop}>
         {label ? <span className={styles.compactBlockTime}>{label}</span> : <span aria-hidden="true" />}
-        {clickable ? <span className={styles.compactBlockStatus} data-testid={`now-focus-overlay-status-${block.id}`}>{reporting ? "저장 중" : blockStatusLabel(status)}</span> : null}
+        {clickable ? <span className={styles.compactBlockStatus} data-testid={`now-focus-overlay-status-${block.id}`}>{blockStatusLabel(status)}</span> : null}
       </div>
       <OverlayTitle className={styles.compactBlockTitle} title={title} aria-label={title}>{title}</OverlayTitle>
     </li>
