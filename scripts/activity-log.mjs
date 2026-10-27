@@ -132,16 +132,23 @@ export async function readActivityLog(dataDir, activityDate, { limit = 200 } = {
   return await runStoreOperation(dataDir, assertDate(activityDate), async () => (await readAll(dataDir, activityDate)).slice(-Math.max(1, Math.min(500, Number(limit) || 200))));
 }
 
-export async function projectActivityLog(dataDir, activityDate) {
+export async function projectActivityLog(dataDir, activityDate, { onSnapshot } = {}) {
   // JSON is the committed authority; text exports are repairable projections.
   // Keep legacy NDJSON untouched so migration never destroys its evidence.
-  return await runStoreOperation(dataDir, assertDate(activityDate), async () => {
+  const snapshot = await runStoreOperation(dataDir, assertDate(activityDate), async () => {
     const records = await readAll(dataDir, activityDate);
-    await atomicWrite(join(dataDir, "activity", `${activityDate}.committed.ndjson`), records.map(r => JSON.stringify(r)).join("\n") + (records.length ? "\n" : ""));
-    await atomicWrite(activityMarkdownPath(dataDir, activityDate), renderMarkdown(activityDate, records));
+    const committed = await readJsonStrict(join(dataDir, "activity", `${activityDate}.json`));
+    return { records, source: JSON.stringify(committed?.records) };
+  });
+  await onSnapshot?.();
+  await atomicWrite(join(dataDir, "activity", `${activityDate}.committed.ndjson`), snapshot.records.map(r => JSON.stringify(r)).join("\n") + (snapshot.records.length ? "\n" : ""));
+  await atomicWrite(activityMarkdownPath(dataDir, activityDate), renderMarkdown(activityDate, snapshot.records));
+  return await runStoreOperation(dataDir, activityDate, async () => {
     const path = join(dataDir, "activity", `${activityDate}.json`);
     const committed = await readJsonStrict(path);
-    if (committed?.projectionPending) await atomicWriteJson(path, { ...committed, projectionPending: false });
+    if (!committed) return;
+    const projectionPending = JSON.stringify(committed.records) !== snapshot.source;
+    if (committed.projectionPending !== projectionPending) await atomicWriteJson(path, { ...committed, projectionPending });
   });
 }
 

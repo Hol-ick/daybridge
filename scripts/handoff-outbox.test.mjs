@@ -211,3 +211,24 @@ test("legacy activity is preserved and projection failure does not erase committ
     assert.match(await readFile(join(f.dataDir, "activity", `${date}.md`), "utf8"), /fixture new/);
   } finally { await f.close(); }
 });
+
+test("an older projection cannot acknowledge a newer activity snapshot", async () => {
+  const f=await startFixtureBridge();
+  let release,entered;
+  const reached=new Promise(resolve=>{entered=resolve;});
+  const blocked=new Promise(resolve=>{release=resolve;});
+  let old;
+  try {
+    await recordActivity(f.dataDir,{activityDate:date,action:"task_added",subject:{title:"fixture old"}});
+    old=projectActivityLog(f.dataDir,date,{onSnapshot:async()=>{entered();await blocked;}});
+    await reached;
+    await recordActivity(f.dataDir,{activityDate:date,action:"task_added",subject:{title:"fixture new"}});
+    assert.equal((await readJsonStrict(join(f.dataDir,"activity",date+".json"))).projectionPending,false);
+    release();await old;
+    assert.equal((await readJsonStrict(join(f.dataDir,"activity",date+".json"))).projectionPending,true);
+    await repairActivityProjections(f.dataDir);
+    assert.equal((await readActivityLog(f.dataDir,date)).length,2);
+    assert.match(await readFile(join(f.dataDir,"activity",date+".md"),"utf8"),/fixture new/);
+    assert.equal((await readJsonStrict(join(f.dataDir,"activity",date+".json"))).projectionPending,false);
+  } finally {release();await old;await f.close();}
+});

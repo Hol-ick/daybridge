@@ -46,17 +46,31 @@ export async function flushHandoffOutbox({ dataDir, sinkDir, limit = 20, onDeliv
     const rel = relative(await realpath(dataDir), physical);
     if (!(rel === ".." || rel.startsWith("../") || rel.startsWith("..\\") || isAbsolute(rel))) throw new StoreError("invalid_handoff_sink", "Handoff destination must be outside local storage.");
   }
-  const records = await runStoreOperation(dataDir, "global", async () => {
-    const directory = join(dataDir, "outbox");
-    await mkdir(directory, { recursive: true });
-    const records = [];
-    for (const name of (await readdir(directory)).sort()) {
-      if (!name.endsWith(".json")) continue;
+  const directory = join(dataDir, "outbox");
+  await mkdir(directory, { recursive: true });
+  const names = (await readdir(directory)).filter(name => name.endsWith(".json")).sort();
+  const candidates = [];
+  // Scanning old receipts is not a transaction. Recheck pending candidates
+  // under the gate before any external write can observe a partial commit.
+  for (let offset = 0; offset < names.length; offset += 16) {
+    const batch = await Promise.all(names.slice(offset, offset + 16).map(async name => {
       const record = validate(await readJsonStrict(join(directory, name)));
       if (name !== record.event.id + ".json") throw new StoreError("invalid_outbox", "Outbox filename and event ID disagree.");
-      if (record.state === "pending") records.push({ path: join(directory, name), record });
+      return { path: join(directory, name), record };
+    }));
+    candidates.push(...batch.filter(item => item.record.state === "pending"));
+  }
+  if (!target || !candidates.length) return { sent: 0, pending: candidates.length, failed: 0 };
+  let alreadySent = 0;
+  const records = await runStoreOperation(dataDir, "global", async () => {
+    const eligible = [];
+    for (const item of candidates.slice(0, limit)) {
+      const current = validate(await readJsonStrict(item.path));
+      if (JSON.stringify(current.event) !== JSON.stringify(item.record.event)) throw new StoreError("outbox_conflict", "Outbox event changed before delivery; preserve it.");
+      if (current.state === "pending") eligible.push({ ...item, record: current });
+      else alreadySent++;
     }
-    return records;
+    return eligible;
   });
   // External I/O must not hold the local transaction gate. A stable event
   // filename makes delivery retryable after a crash before acknowledgement.
@@ -77,5 +91,5 @@ export async function flushHandoffOutbox({ dataDir, sinkDir, limit = 20, onDeliv
       sent++;
     } catch { failed++; }
   }
-  return { sent, pending: records.length - sent, failed };
+  return { sent, pending: candidates.length - alreadySent - sent, failed };
 }

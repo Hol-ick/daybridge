@@ -57,7 +57,9 @@ export async function startFixtureBridge({ initialFiles = {} } = {}) {
     });
     baseUrl = await new Promise((resolveReady, reject) => {
       let output = "";
-      const timer = setTimeout(() => reject(new Error(`fixture startup timeout: ${output}`)), 5000);
+      // Loading the development module graph from a sync drive has a separate
+      // boot budget. HTTP request/retry deadlines remain unchanged below.
+      const timer = setTimeout(() => reject(new Error(`fixture startup timeout: ${output}`)), 15000);
       const finish = (error, url) => {
         clearTimeout(timer);
         child.removeListener("error", onError);
