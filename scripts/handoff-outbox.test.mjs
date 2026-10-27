@@ -7,11 +7,35 @@ import { once } from "node:events";
 import { promisify } from "node:util";
 import { startFixtureBridge } from "./test-support/fixture-bridge.mjs";
 import { enqueueHandoff, flushHandoffOutbox } from "./bridge/handoff-outbox.mjs";
-import { withDateTransaction } from "./storage/date-transaction.mjs";
+import { withDateTransaction, runStoreOperation } from "./storage/date-transaction.mjs";
 import { readActivityLog, recordActivity, projectActivityLog, repairActivityProjections } from "./activity-log.mjs";
 import { readJsonStrict } from "./storage/json-store.mjs";
 
 const date = "2099-01-02";
+async function waitForDelivery(f, predicate) {
+  const deadline = Date.now() + 7000;
+  while (Date.now() < deadline) {
+    const state = (await f.request("GET", "/api/health")).body.handoffState;
+    if (predicate(state)) return state;
+    await new Promise(resolve => setTimeout(resolve, 30));
+  }
+  assert.fail("background delivery did not reach the expected state");
+}
+test("a stalled external delivery does not hold the local store gate", async () => {
+  const f = await startFixtureBridge();
+  let release;
+  let entered;
+  const blocked = new Promise(resolve => { release = resolve; });
+  const reached = new Promise(resolve => { entered = resolve; });
+  let flushing;
+  try {
+    await enqueueHandoff({ dataDir: f.dataDir, event: { id: "slow-sink", activityDate: date } });
+    flushing = flushHandoffOutbox({ dataDir: f.dataDir, sinkDir: join(f.appDataDir, "sink"), onDelivered: async () => { entered(); await blocked; } });
+    await reached;
+    const local = runStoreOperation(f.dataDir, date, async () => "local-operation-finished");
+    assert.equal(await Promise.race([local, new Promise(resolve => setTimeout(() => resolve("blocked-by-sink"), 500))]), "local-operation-finished");
+  } finally { release(); await flushing; await f.close(); }
+});
 test("Windows denies access to a locked delivery file without undoing local success", { skip: process.platform !== "win32" }, async () => {
   const f = await startFixtureBridge({ initialFiles: {
     [`boards/${date}.json`]: JSON.stringify({ schemaVersion: 2, activityDate: date, quests: [], sourceWarnings: [] }),
@@ -41,13 +65,15 @@ test("Windows denies access to a locked delivery file without undoing local succ
     assert.equal(blocked.status, 201);
     assert.equal(blocked.body.quest.id, first.body.quest.id);
     assert.equal(blocked.body.handoff.state, "pending");
-    assert.equal(blocked.body.handoff.failed, 1);
+    assert.equal(blocked.body.handoff.failed, 0);
+    await waitForDelivery(f, state => state.failed === 1);
     const exited = once(locker, "exit");
     locker.stdin.end("\n");
     await exited;
     assert.equal(await readFile(destination, "utf8"), original);
     const delivered = await f.request("POST", "/api/quests/manual", payload, options);
-    assert.equal(delivered.body.handoff.state, "sent");
+    assert.equal(delivered.body.handoff.state, "pending");
+    await waitForDelivery(f, state => state.deliveryVerified && state.pending === 0);
   } finally {
     if (locker && locker.exitCode === null && locker.signalCode === null) { const exited = once(locker, "exit"); locker.kill(); await exited; }
     await f.close();
@@ -62,7 +88,7 @@ test("bridge restart drains persisted outbox automatically without another mutat
     const payload = { activityDate: date, title: "fixture restart" };
     const options = { requestId: "restart-001" };
     const first = await f.request("POST", "/api/quests/manual", payload, options);
-    assert.equal(first.body.handoff.state, "unconfigured");
+    assert.equal(first.body.handoff.state, "pending");
     const sink = join(f.appDataDir, "sink");
     await writeFile(join(f.dataDir, "config.json"), JSON.stringify({ handoffSinkDir: sink }));
     const pid = f.processId;
@@ -96,14 +122,16 @@ test("sink failure preserves local success and retry delivers one stable event",
     assert.equal(first.status, 201);
     assert.equal(first.body.saveState, "local_saved");
     assert.equal(first.body.handoff.state, "pending");
-    assert.equal(first.body.handoff.failed, 1);
+    assert.equal(first.body.handoff.failed, 0);
+    await waitForDelivery(f, state => state.failed === 1);
     assert.equal((await readdir(join(f.dataDir, "events", date))).length, 1);
     await unlink(blocker);
     await mkdir(sink, { recursive: true });
     const second = await f.request("POST", "/api/quests/manual", payload, options);
     assert.equal(second.status, 201);
     assert.equal(second.body.quest.id, first.body.quest.id);
-    assert.equal(second.body.handoff.state, "sent");
+    assert.equal(second.body.handoff.state, "pending");
+    await waitForDelivery(f, state => state.deliveryVerified && state.pending === 0);
     const names = await readdir(join(sink, date));
     assert.equal(names.length, 1);
     const third = await f.request("POST", "/api/quests/manual", payload, options);

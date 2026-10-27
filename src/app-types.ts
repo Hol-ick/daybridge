@@ -14,6 +14,7 @@ export type AppAction =
   | {type: "TOGGLE_QUEST"; questId: string}
   | {type: "ADD_QUEST"; quest: UiQuest};
 export interface AppActions {
+  applyBoard(board: UiBoard): void;
   toggleQuest(questId: string): void;
   refresh(options?: {announce?: boolean}): Promise<boolean>;
   addQuest(text: string): void;

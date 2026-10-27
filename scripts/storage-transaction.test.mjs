@@ -220,3 +220,18 @@ test("compiler default output respects the persisted pointer before the environm
     assert.equal(await readJsonStrict(join(wrong, "boards", `${DATE}.json`)), null);
   } finally { await f.close(); }
 });
+
+test("warm journal metadata detects external corruption and prepared crash recovery", async () => fixture(async root => {
+  await saveSchedule(root, DATE, { date: DATE, mode: "todo", blocks: [], marker: "original" });
+  await loadSchedule(root, DATE);
+  const path=join(root,".transactions",`${DATE}.journal.json`);
+  const valid=await readFile(path,"utf8");
+  await writeFile(path,"{damaged");
+  await assert.rejects(loadSchedule(root,DATE),{code:"storage_recovery_failed"});
+  assert.equal(await readFile(path,"utf8"),"{damaged");
+  await writeFile(path,valid);
+  await loadSchedule(root, DATE);
+  await worker("crash",root,"",23);
+  assert.equal((await loadSchedule(root,DATE)).marker,"recovered");
+  assert.equal((await readJsonStrict(path)).state,"settled");
+}));

@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { createRuntimeIdentity, readRuntimeConfiguration, runtimeHealth } from "./bridge/runtime-info.mjs";
 import { requestTiming } from "./bridge/request-timing.mjs";
+import { maintenanceWorker } from "./bridge/maintenance-worker.mjs";
 import { pendingReads } from "./bridge/pending-reads.mjs";
 import { bootstrapContext } from "./bridge/bootstrap-context.mjs";
 import { createServer } from "node:http";
@@ -896,6 +897,7 @@ const server = createServer(async (request, response) => {
     const operation = async () => {
       timing.entered();
       await dispatch(request, pendingResponse, url, origin, body);
+      timing.handled();
       if (buffered.status >= 400) {
         const error = new Error("API operation rejected.");
         error.httpResponse = buffered;
@@ -914,6 +916,7 @@ const server = createServer(async (request, response) => {
       const date = safeDate(body?.activityDate || body?.date || url.searchParams.get("date"))
         || (["/api/schedule", "/api/board", "/api/schedule/inbox", "/api/activity"].includes(url.pathname) ? koreaNow().slice(0, 10) : "global");
       const storeOperation = () => runStoreOperation(DATA_DIR, date, async () => {
+        timing.entered();
         if (["POST", "PUT"].includes(request.method)) {
           const answer = await applyMutation({ dataDir: DATA_DIR, date, requestId: request.headers["x-request-id"], kind: `${request.method} ${url.pathname}`, payload: body }, async () => {
             await operation();
@@ -938,20 +941,19 @@ const server = createServer(async (request, response) => {
       }
     }
     if (!diagnostic && ["POST", "PUT"].includes(request.method)) {
-      const activityDate = safeDate(body?.activityDate || body?.date) || koreaNow().slice(0, 10);
-      await projectActivityLog(DATA_DIR, activityDate).catch(error => logRuntimeEvent("activity_projection_pending", { error: error.code || "projection_failed" }));
-      const handoff = await deliverPendingHandoffs();
+      timing.committed();
       const result = JSON.parse(buffered.payload);
       result.saveState = "local_saved";
-      result.handoff = handoff;
+      result.handoff = { state: "pending", sent: 0, pending: null, failed: 0 };
       if ("eventRecorded" in result) {
-        result.eventRecorded = handoff.state === "sent";
-        result.connection = result.eventRecorded ? "connected" : "local";
+        result.eventRecorded = false;
+        result.connection = "local";
       }
       buffered.payload = JSON.stringify(result);
     }
     response.writeHead(buffered.status, buffered.headers);
     response.end(buffered.payload);
+    if (!diagnostic && ["POST", "PUT"].includes(request.method)) maintenance.schedule();
   } catch (error) {
     if (error.httpResponse) {
       response.writeHead(error.httpResponse.status, error.httpResponse.headers);
@@ -994,8 +996,9 @@ async function deliverPendingHandoffs() {
     return { state: "pending", sent: 0, pending: null, failed: 1 };
   }
 }
+const maintenance = maintenanceWorker(deliverPendingHandoffs, { onError: error => logRuntimeEvent("handoff_delivery_error", { error: error.code || "handoff_failed" }) });
 server.listen(PORT, "127.0.0.1", () => {
   console.log("Daybridge local bridge listening on http://127.0.0.1:" + server.address().port);
-  void deliverPendingHandoffs();
+  maintenance.schedule();
 });
-setInterval(() => { void deliverPendingHandoffs(); }, 30_000).unref();
+setInterval(() => { maintenance.schedule(); }, 30_000).unref();

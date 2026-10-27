@@ -7,6 +7,15 @@ import { createServer } from "node:http";
 import { createServer as createTcpServer } from "node:net";
 import { once } from "node:events";
 import { inspectRuntime } from "./inspect-runtime.mjs";
+async function deliveryState(f, predicate) {
+  const deadline = Date.now() + 7000;
+  while (Date.now() < deadline) {
+    const state = (await f.request("GET", "/api/health")).body.handoffState;
+    if (predicate(state)) return;
+    await new Promise(resolve => setTimeout(resolve, 30));
+  }
+  assert.fail("background delivery did not settle");
+}
 
 async function serve(server) {
   server.listen(0, "127.0.0.1");
@@ -99,7 +108,8 @@ test("profile verification, sink configuration and actual successful delivery re
     assert.equal(health.handoffState.deliveryVerified, false);
     const created = await f.request("POST", "/api/quests/manual", { activityDate: "2099-01-05", title: "fixture delivery" });
     assert.equal(created.status, 201);
-    assert.equal(created.body.handoff.state, "sent");
+    assert.equal(created.body.handoff.state, "pending");
+    await deliveryState(f, state => state.deliveryVerified);
     const inspected = await inspectRuntime({ baseUrl: f.baseUrl, profilePath });
     assert.equal(inspected.state, "connected");
     assert.equal(inspected.handoffState.deliveryVerified, true);
@@ -119,7 +129,8 @@ test("a failed handoff is diagnosed without retrying or changing the sink during
     await writeFile(join(f.dataDir, "config.json"), JSON.stringify({ handoffSinkDir: sink }));
     const created = await f.request("POST", "/api/quests/manual", { activityDate: "2099-01-05", title: "fixture blocked delivery" });
     assert.equal(created.status, 201);
-    assert.equal(created.body.handoff.failed, 1);
+    assert.equal(created.body.handoff.failed, 0);
+    await deliveryState(f, state => state.failed === 1);
     const inspected = await inspectRuntime({ baseUrl: f.baseUrl });
     assert.equal(inspected.state, "delivery_failed");
     assert.equal(inspected.handoffState.deliveryVerified, false);

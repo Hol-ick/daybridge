@@ -46,7 +46,7 @@ export async function flushHandoffOutbox({ dataDir, sinkDir, limit = 20, onDeliv
     const rel = relative(await realpath(dataDir), physical);
     if (!(rel === ".." || rel.startsWith("../") || rel.startsWith("..\\") || isAbsolute(rel))) throw new StoreError("invalid_handoff_sink", "Handoff destination must be outside local storage.");
   }
-  return await runStoreOperation(dataDir, "global", async () => {
+  const records = await runStoreOperation(dataDir, "global", async () => {
     const directory = join(dataDir, "outbox");
     await mkdir(directory, { recursive: true });
     const records = [];
@@ -56,19 +56,26 @@ export async function flushHandoffOutbox({ dataDir, sinkDir, limit = 20, onDeliv
       if (name !== record.event.id + ".json") throw new StoreError("invalid_outbox", "Outbox filename and event ID disagree.");
       if (record.state === "pending") records.push({ path: join(directory, name), record });
     }
-    let sent = 0;
-    let failed = 0;
-    if (target) for (const { path, record } of records.slice(0, limit)) {
-      try {
-        const destination = join(target, record.event.activityDate, record.event.id + ".json");
-        const existing = await readJsonStrict(destination);
-        if (existing && JSON.stringify(existing) !== JSON.stringify(record.event)) throw new StoreError("handoff_conflict", "Destination event has different content; it was preserved.");
-        await atomicWriteJson(destination, record.event);
-        await onDelivered?.(record.event);
-        await atomicWriteJson(path, { ...record, state: "sent", sentAt: new Date().toISOString() });
-        sent++;
-      } catch { failed++; }
-    }
-    return { sent, pending: records.length - sent, failed };
+    return records;
   });
+  // External I/O must not hold the local transaction gate. A stable event
+  // filename makes delivery retryable after a crash before acknowledgement.
+  let sent = 0;
+  let failed = 0;
+  if (target) for (const { path, record } of records.slice(0, limit)) {
+    try {
+      const destination = join(target, record.event.activityDate, record.event.id + ".json");
+      const existing = await readJsonStrict(destination);
+      if (existing && JSON.stringify(existing) !== JSON.stringify(record.event)) throw new StoreError("handoff_conflict", "Destination event has different content; it was preserved.");
+      await atomicWriteJson(destination, record.event);
+      await onDelivered?.(record.event);
+      await runStoreOperation(dataDir, record.event.activityDate, async () => {
+        const current = validate(await readJsonStrict(path));
+        if (JSON.stringify(current.event) !== JSON.stringify(record.event)) throw new StoreError("outbox_conflict", "Outbox event changed during delivery; preserve it.");
+        if (current.state !== "sent") await atomicWriteJson(path, { ...current, state: "sent", sentAt: new Date().toISOString() });
+      });
+      sent++;
+    } catch { failed++; }
+  }
+  return { sent, pending: records.length - sent, failed };
 }

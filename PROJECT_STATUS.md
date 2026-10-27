@@ -1,7 +1,7 @@
 # Daybridge Project Status
 
 - Status: active
-- Last updated: 2026-10-26 KST
+- Last updated: 2026-10-27 KST
 - Repository: https://github.com/Hol-ick/daybridge
 
 ## Operational reliability checkpoint — 2026-10-26
@@ -16,7 +16,13 @@ Affected verification: 64 native tests; 30 distinct focused Node cases including
 
 The user confirmed that the 0.2.203 widget is visible, expands normally and opens the memo archive with Ctrl+D. User acceptance for this scoped operational repair is complete; automated screenshot capture remains unavailable for this frameless tool window. Windows-login verification and the broad historical reliability goal remain separate and active. See [the scoped worklog](worklogs/2026-10-26_visibility-context.md).
 
-Next-restart verification is armed in the current chat at a 15-minute cadence. A fresh machine-private baseline binds the current Windows boot/session, trusted minimum version 0.2.203, payload hashes and selected runtime paths. The read-only checker waits for a genuinely later boot and new interactive login, distinguishes native widget state from post-restart UI acceptance, and routes newer versions to receipt review rather than downgrading. Seven isolated decision cases and current-boot standby/nonmutation checks pass. No Windows reboot, startup-setting change or extra Windows scheduled task was performed. Actual restart results remain pending; see [the preparation worklog](worklogs/2026-10-26_next-windows-start.md).
+The user cancelled the next-restart follow-up on 2026-10-27. The `daybridge-windows` heartbeat was deleted through the app and its automation file is absent; no replacement monitor was created. The private baseline/checker remain historical preparation evidence. Actual Windows-restart/login and post-restart UI acceptance remain unverified; see [the preparation worklog](worklogs/2026-10-26_next-windows-start.md).
+
+## Schedule latency diagnosis — 2026-10-27
+
+The canonical installed 0.2.203 app and its owned bundled bridge are running with the selected storage context. Today's schedule-read log records a 24,803ms request (11,441ms queue; 13,362ms operation). A current read-only sample returned liveness in 156ms, full health in 188ms and the five-block schedule in 2,531ms. This confirms intermittent store-path latency while the bridge remains responsive; it does not measure the exact duration of the user's manual-add POST.
+
+Source review found that reads, mutations and background handoff delivery share a data-root-wide transaction queue. Reads acquire durable lock files and inspect all settled journals; the 30-second delivery pass scans existing outbox/activity records, and external handoff I/O runs under the same queue. Manual-add responses also await activity projection and handoff after the local transaction commits; the UI then awaits another board refresh. Current request timing covers GETs only, leaving POST commit/projection/handoff phase attribution unmeasured. Prioritize those timings and response-critical work before changing retry deadlines or weakening durability. This turn performed diagnosis only; no application code, running process, settings, memos or schedule data were changed. See [the scoped investigation](worklogs/2026-10-27_schedule-latency-review.md).
 
 ## Reliability improvement checkpoint — 2026-10-01
 

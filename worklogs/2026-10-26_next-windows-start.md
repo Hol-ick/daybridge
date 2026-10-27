@@ -2,6 +2,8 @@
 
 The user requested preparation for the next normal Windows restart, with no reboot now. Current operating acceptance of 0.2.203 remains valid for this session; Windows-login and post-restart screen acceptance remain unverified.
 
+2026-10-27 update: the user requested deletion of the scheduled follow-up. The app confirmed deletion of `daybridge-windows`, and its automation file is absent. The checklist below records the original preparation, not an active monitoring promise. No replacement monitor was created; the private checker/baseline were preserved. No real restart/login result was obtained or promoted to verified. See [the cancellation and latency investigation](2026-10-27_schedule-latency-review.md).
+
 - [x] Preserve the current app, memos, settings and Run registration. Save a new private boot/session baseline and trusted minimum version/payload/path identities.
 - [x] Prepare a read-only checker that requires a later Windows boot and a fresh interactive login before inspecting installed ownership, startup configuration, bundled bridge, data/pointer/profile/runtime identity, native initialization/mount/hotkey logs and live widget metadata. Newer versions require receipt review; no downgrade or old recovery script is allowed.
 - [x] Exercise seven sanitized decision fixtures: current boot, no interactive login, known-version success without a pixel claim, old/changed payload or wrong ownership/data/log/startup state, notification deferral, newer-version review, and startup grace. Current-boot dry run leaves the baseline and five selected user/configuration files unchanged. The complete live read-only collector was exercised behind an in-memory historical gate and correctly refused to claim a real new-login success.

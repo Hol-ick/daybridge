@@ -62,7 +62,7 @@ function emptyTodoSchedule(date) {
 
 export default function ScheduleSurface() {
   const { board, expandedQuestId } = useAppState();
-  const { toggleQuest, refresh } = useAppActions();
+  const { toggleQuest, refresh, applyBoard } = useAppActions();
   const [surface] = useState(currentSurface);
   const [schedule, setSchedule] = useState(/** @type {import("./schedule/ui-types").UiSchedule | null} */ (null));
   const [nowFocus, setNowFocus] = useState(/** @type {import("./schedule/ui-types").NowFocus | null} */ (null));
@@ -143,7 +143,7 @@ export default function ScheduleSurface() {
       }));
       setSchedule(result.schedule);
       setNowFocus(result.nowFocus);
-      await refresh();
+      applyBoard(result.board);
       if (isTauri()) void emit("daybridge:schedule-changed");
       recordRuntimeEvent("manual_task_added", { date: activityDate, title });
       setNotice(savedNotice(`${title}을 오늘 할 일에 추가했어요`, result));
@@ -155,7 +155,7 @@ export default function ScheduleSurface() {
         : "작업 저장을 확인하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요");
       return false;
     }
-  }, [activityDate, refresh]);
+  }, [activityDate, applyBoard]);
 
   const loadCalendarStatus = useCallback(async ({ quiet = false } = {}) => {
     try {

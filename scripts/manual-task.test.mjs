@@ -44,7 +44,17 @@ test("manual task endpoint saves a title-only task as an untimed todo card", asy
     const activity = await activityResponse.json();
     assert.equal(activity.records.at(-1).action, "task_added");
     assert.equal(activity.records.at(-1).subject.title, "리눅스 학습");
-    const activityMarkdown = await readFile(join(dataDir, "activity", `${DATE}.md`), "utf8");
+    // Success acknowledges the committed JSON; the repairable export follows.
+    const deadline = Date.now() + 7000;
+    let activityMarkdown;
+    while (true) {
+      try {
+        activityMarkdown = await readFile(join(dataDir, "activity", `${DATE}.md`), "utf8");
+        if (activityMarkdown.includes("작업 추가")) break;
+      } catch (error) { if (error.code !== "ENOENT") throw error; }
+      assert(Date.now() < deadline, "committed activity was not projected asynchronously");
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
     assert.match(activityMarkdown, /작업 추가/);
   } finally {
     await fixture.close();

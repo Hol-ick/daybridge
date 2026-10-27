@@ -1,10 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readdir, realpath, unlink } from "node:fs/promises";
+import { mkdir, open, readdir, realpath, stat, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { atomicWriteJson, delay, readJsonStrict, StoreError, writeJsonDirect } from "./json-store.mjs";
 import { transactionContext } from "./transaction-context.mjs";
 
 const queues = new Map();
+const settledJournals = new Map();
+async function journalIdentity(path) {
+  const value = await stat(path, { bigint: true });
+  return [value.dev, value.ino, value.size, value.mtimeNs, value.ctimeNs, value.birthtimeNs].join(":");
+}
 const validDate = (date) => /^\d{4}-\d{2}-\d{2}$/.test(date) || date === "global";
 
 function ownerDead(owner) {
@@ -109,27 +114,50 @@ function validateJournal(journal, date, dataDir) {
 
 async function applyJournal(dataDir, journal, journalPath, onCommitStep) {
   // Refuse to overwrite newly damaged files, even during recovery.
-  for (const write of journal.writes) {
+  await Promise.all(journal.writes.map(async write => {
     await assertPhysicalBoundary(dataDir, targetPath(dataDir, write.path));
     await readJsonStrict(targetPath(dataDir, write.path));
-  }
-  for (let index = 0; index < journal.writes.length; index += 1) {
-    const write = journal.writes[index];
-    await writeJsonDirect(targetPath(dataDir, write.path), write.value);
-    await onCommitStep?.({ index, path: write.path, transactionId: journal.transactionId });
+  }));
+  if (onCommitStep) {
+    for (let index = 0; index < journal.writes.length; index += 1) {
+      const write = journal.writes[index];
+      await writeJsonDirect(targetPath(dataDir, write.path), write.value);
+      await onCommitStep({ index, path: write.path, transactionId: journal.transactionId });
+    }
+  } else {
+    // Every final value already has a durable prepared journal. Keep the gate
+    // until ALL writes settle, including failure, before permitting recovery.
+    const results = await Promise.allSettled(journal.writes.map(write => writeJsonDirect(targetPath(dataDir, write.path), write.value)));
+    const failure = results.find(result => result.status === "rejected");
+    if (failure) throw failure.reason;
   }
   await writeJsonDirect(journalPath, { ...journal, state: "settled", settledAt: new Date().toISOString() });
 }
 
 async function recoverPrepared(dataDir, directory) {
-  for (const name of (await readdir(directory)).sort()) {
+  const cache = settledJournals.get(dataDir) || new Map();
+  settledJournals.set(dataDir, cache);
+  const names = (await readdir(directory)).sort();
+  for (const name of cache.keys()) if (!names.includes(name)) cache.delete(name);
+  const journals = await Promise.all(names.map(async name => {
     const match = name.match(/^(\d{4}-\d{2}-\d{2}|global)\.journal\.json$/);
-    if (!match) continue;
+    if (!match) return null;
     const path = join(directory, name);
-    let journal;
-    try { journal = validateJournal(await readJsonStrict(path), match[1], dataDir); }
+    try {
+      const identity = await journalIdentity(path);
+      if (cache.get(name) === identity) return null;
+      const journal = validateJournal(await readJsonStrict(path), match[1], dataDir);
+      if (journal.state === "settled") cache.set(name, identity);
+      else cache.delete(name);
+      return { journal, path, name };
+    }
     catch (error) { throw new StoreError("storage_recovery_failed", "Storage recovery stopped on a damaged journal; the original journal was preserved.", error); }
-    if (journal.state === "prepared") await applyJournal(dataDir, journal, path);
+  }));
+  for (const item of journals) {
+    if (item?.journal.state === "prepared") {
+      await applyJournal(dataDir, item.journal, item.path);
+      cache.set(item.name, await journalIdentity(item.path));
+    }
   }
 }
 
@@ -166,12 +194,13 @@ export async function withDateTransaction({ dataDir, date, onCommitStep }, fn) {
         const journal = validateJournal({ schemaVersion: 1, transactionId: randomUUID(), date, state: "prepared", preparedAt: new Date().toISOString(), writes: packet.writes }, date, root);
         const journalPath = join(directory, `${date}.journal.json`);
         // Check every destination before preparing the durable final-values record.
-        for (const write of journal.writes) {
+        await Promise.all(journal.writes.map(async write => {
           await assertPhysicalBoundary(root, targetPath(root, write.path));
           await readJsonStrict(targetPath(root, write.path));
-        }
+        }));
         await writeJsonDirect(journalPath, journal);
         await applyJournal(root, journal, journalPath, onCommitStep);
+        settledJournals.get(root)?.set(`${date}.journal.json`, await journalIdentity(journalPath));
       }
       return packet.result;
     } finally {

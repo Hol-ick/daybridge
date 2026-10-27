@@ -29,3 +29,10 @@ test('an operation rejected while waiting still reports its wait and unknown sta
   assert.equal(events[0][1].operationMs,0);
   assert.equal(events[0][1].status,null);
 });
+
+test('manual adds always record queue, handler and durable commit timing without contents', () => {
+  let ms=0; const events=[];
+  const timer=requestTiming({method:'POST',path:'/api/quests/manual',clock:()=>ms,log:(...args)=>events.push(args)});
+  ms=20;timer.entered();ms=80;timer.handled();ms=140;timer.committed();ms=145;timer.finish({status:201});
+  assert.deepEqual(events,[['http_mutation_timing',{method:'POST',route:'/api/quests/manual',queueMs:20,operationMs:125,totalMs:145,status:201,disconnected:false,handlerMs:60,commitMs:60,responseMs:5}]]);
+});

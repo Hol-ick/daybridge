@@ -82,6 +82,12 @@ export function AppStateProvider({ children }) {
   const reportQueueRef = useRef(Promise.resolve());
   const reportVersionRef = useRef(0);
   const noticeTimerRef = useRef(/** @type {number | null} */ (null));
+  const applyBoard = useCallback((/** @type {import("./app-types").UiBoard} */ board) => {
+    const next = normalizeBoard(board);
+    boardRef.current = next;
+    dispatch({ type: "SYNC", board: next });
+    persistBoard(next);
+  }, []);
   const showNotice = useCallback((/** @type {string} */ message) => {
     setNotice(message);
     if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
@@ -148,13 +154,14 @@ export function AppStateProvider({ children }) {
   }, [showNotice]);
 
   const actions = useMemo(/** @returns {import("./app-types").AppActions} */ () => ({
+    applyBoard,
     toggleQuest: (questId) => dispatch({ type: "TOGGLE_QUEST", questId }),
     refresh,
     addQuest: (text) => { const clean = text.trim(); if (!clean) return; const id = `manual-${crypto.randomUUID()}`; dispatch({ type: "ADD_QUEST", quest: normalizeQuest({ id, title: clean, project: "Widget capture", priority: "could", kind: "execute", execution: "independent", state: "ready", status: "ready", summary: "Captured from the Daybridge widget.", firstStep: clean, currentAction: clean, doneWhen: "The captured task is complete.", estimateMinutes: 15, missionId: `mission-${id}`, steps: [{ id: `${id}-step`, label: clean, completed: false }], sourceLabel: "Widget capture", sourcePath: "manual://widget" }) }); },
     setQuestStatus: (quest, status) => { const steps = status === "completed" ? quest.steps.map((step) => ({ ...step, completed: true })) : quest.steps; void reportQuest({ questId: quest.id, status, steps, note: status === "completed" ? "Quest completed from widget" : status === "deferred" ? "Quest deferred to tomorrow" : "Quest resumed from widget", nextAction: steps.find((step) => !step.completed)?.label ?? "" }); },
     deferQuest: (quest) => { void reportQuest({ questId: quest.id, status: "deferred", note: "Quest deferred to tomorrow", nextAction: quest.currentAction || quest.firstStep, steps: quest.steps }); },
     reportQuest,
-  }), [refresh, reportQuest]);
+  }), [applyBoard, refresh, reportQuest]);
 
   const value = useMemo(() => ({ state, actions, loading, notice }), [actions, loading, notice, state]);
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
