@@ -4,6 +4,14 @@
 - Last updated: 2026-10-27 KST
 - Repository: https://github.com/Hol-ick/daybridge
 
+## Additional memory reduction and desktop shortcut — 2026-10-27
+
+The operating app is now **0.2.207**, source `0b9f2e8ac93175174a98b75f16d9b9c87ad302a9`, bridge `0.2.207+e510c854b2e6`. A lightweight native supervisor replaces resident PowerShell while retaining three confirmed missing checks, explicit-exit/update gating, canonical Run ownership and a single supervisor. Its kernel liveness probe observes the existing application mutex without keeping it open. Signed payload verification and actual canonical installation passed.
+
+With both versions restarted into widget-only idle state, five-sample medians decreased from **320.2 → 244.9MiB private commit (23.5%)** and **592.9 → 500.2MiB summed working set (15.6%)**, including the supervisor even outside the UI descendant tree. The old supervisor used 71.97MiB median private commit; the native supervisor used 1.55MiB in a separate observation. GPU, rendering and features remain enabled. Page residency varies; the pre-restart 229.6MiB working-set observation is not used as the comparison baseline.
+
+Actual forced UI termination recovered automatically to a new canonical app/bridge instance, observed ready after 16,442ms without manual recovery. An explicit-exit marker stopped the supervisor; the marker was removed and exactly one UI and one supervisor restored. Rust 69/69, related JS 10/10, payload 10/10 and final hidden native window lifecycle checks passed. Original 289 runtime files, five tasks, memo/archive, protected settings/pointer and six browser preferences are preserved. The desktop shortcut is absent after actual installation and the Start menu and canonical Run remain available. The installer hook also gates the finish-page desktop creation callback; interactive finish clicking was not exercised. No frontend/style change, reboot/logoff, push, paid Actions or public release. See [additional memory worklog](worklogs/2026-10-27_memory2-supervisor.md). Older version claims below are historical.
+
 ## Memory footprint reduction — 2026-10-27
 
 The operating app is now **0.2.206**, source `afc88fe880167eb2e3c859f85903916d86e7b773`, bridge `0.2.206+e510c854b2e6`. Archive and dashboard WebViews are created on demand and destroyed after close; the memo's existing durable-save acknowledgement remains the release gate. Only configured startup windows count toward updater readiness. Calendar/OAuth load the same pinned SDK's Calendar entry instead of the entire service registry.
