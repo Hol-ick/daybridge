@@ -40,6 +40,7 @@ with sync_playwright() as p:
   expect(card).to_have_attribute('aria-busy','true');wait_count(page,held,1)
   assert page.get_by_text('저장 중',exact=True).count()==0
   paint=page.evaluate('()=>window.statusPaint.changed-window.statusPaint.click');assert paint<100,paint
+  page.wait_for_timeout(350)
   page.screenshot(path=str(out/'before-save-ack.png'))
   held[0].fulfill(status=400,content_type='application/json',body='{"error":"fixture rejected save"}')
   expect(card).to_have_attribute('data-status','in_progress');expect(card).not_to_have_attribute('aria-busy','true')
