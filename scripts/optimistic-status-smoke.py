@@ -18,7 +18,7 @@ def open_fixture(browser):
  context.route('http://127.0.0.1:39393/api/calendar/status',lambda r:r.fulfill(status=200,content_type='application/json',body=fixture.CALENDAR_UNCONFIGURED))
  held=[];context.route('http://127.0.0.1:39393/api/schedule/block-report',lambda r:held.append(r))
  page=context.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
- page.goto(base+'/?surface=overlay');page.get_by_test_id('now-focus-overlay-open').click();page.wait_for_timeout(300)
+ page.goto(base+'/?surface=overlay');page.get_by_test_id('now-focus-overlay-open').click();page.wait_for_timeout(600)
  return context,page,held,errors
 def wait_count(page,held,n):
  deadline=time.monotonic()+3
@@ -30,12 +30,16 @@ with sync_playwright() as p:
  context,page,held,errors=open_fixture(browser)
  try:
   card=page.get_by_test_id('now-focus-overlay-block-todo-docs')
+  before_box=card.bounding_box()
   page.evaluate('''()=>{
    const card=document.querySelector('[data-block-id="todo-docs"]');window.statusPaint={};
    card.addEventListener('click',()=>window.statusPaint.click=performance.now(),{capture:true,once:true});
    new MutationObserver(()=>{if(card.dataset.status==='completed'&&!window.statusPaint.changed)window.statusPaint.changed=performance.now()}).observe(card,{attributes:true,attributeFilter:['data-status']});
   }''')
   card.click();expect(card).to_have_attribute('data-status','completed',timeout=400)
+  page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
+  after_box=card.bounding_box()
+  assert abs(after_box['y']-before_box['y'])<2,{'beforeY':before_box['y'],'afterY':after_box['y']}
   expect(page.get_by_test_id('now-focus-overlay-status-todo-docs')).to_have_text('완료')
   expect(card).to_have_attribute('aria-busy','true');wait_count(page,held,1)
   assert page.get_by_text('저장 중',exact=True).count()==0
