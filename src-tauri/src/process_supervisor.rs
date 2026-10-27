@@ -1,0 +1,140 @@
+use std::{path::{Path, PathBuf}, time::Duration};
+
+#[derive(Debug, PartialEq)]
+enum Action { Wait, Relaunch, Stop(&'static str) }
+#[derive(Default)]
+struct Policy { misses: u8 }
+impl Policy {
+    fn tick(&mut self, owner: Option<bool>, explicit_exit: bool, running: Option<bool>) -> Action {
+        if explicit_exit { return Action::Stop("explicit_exit"); }
+        if owner == Some(false) { return Action::Stop("startup_owner_changed"); }
+        if owner != Some(true) || running != Some(false) { self.misses=0; return Action::Wait; }
+        self.misses+=1;
+        if self.misses < 3 { Action::Wait } else { self.misses=0; Action::Relaunch }
+    }
+}
+
+#[cfg(windows)]
+mod native {
+    use super::*;
+    use windows::{core::{PCWSTR, w}, Win32::{Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, HANDLE}, System::Threading::{CreateMutexW, OpenMutexW, SYNCHRONIZATION_ACCESS_RIGHTS}}};
+    struct Handle(HANDLE);
+    impl Drop for Handle { fn drop(&mut self) { unsafe { let _=CloseHandle(self.0); } } }
+    fn singleton(name: PCWSTR) -> Result<Option<Handle>,String> {
+        let handle=Handle(unsafe { CreateMutexW(None,false,name) }.map_err(|_|"supervisor_lock_failed")?);
+        if unsafe { GetLastError() }==ERROR_ALREADY_EXISTS {Ok(None)} else {Ok(Some(handle))}
+    }
+    // The application owns this kernel object for its entire lifetime. Opening
+    // it is a read-only liveness probe; the supervisor never acquires its lock.
+    fn application_running(name: PCWSTR) -> Result<bool,String> {
+        match unsafe { OpenMutexW(SYNCHRONIZATION_ACCESS_RIGHTS(0x00100000),false,name) } {
+            Ok(handle)=>{drop(Handle(handle));Ok(true)}
+            Err(_) if unsafe {GetLastError()}==ERROR_FILE_NOT_FOUND=>Ok(false),
+            Err(_)=>Err("application_probe_failed".into()),
+        }
+    }
+    fn registered_owner(exe:&Path) -> Result<bool,String> {
+        use winreg::{RegKey,enums::HKEY_CURRENT_USER};
+        let key=RegKey::predef(HKEY_CURRENT_USER).open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Run").map_err(|_|"startup_read_failed")?;
+        match key.get_value::<String,_>(super::super::WINDOWS_STARTUP_VALUE) {
+            Ok(value)=>Ok(value.eq_ignore_ascii_case(&format!("\"{}\"",exe.display()))),
+            Err(error) if error.kind()==std::io::ErrorKind::NotFound=>Ok(false),
+            Err(_)=>Err("startup_read_failed".into()),
+        }
+    }
+    fn event(path:&Path, name:&str, details:serde_json::Value) {
+        use std::io::Write;
+        let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+        let record=serde_json::json!({"schemaVersion":1,"occurredAtUnixMs":now,"event":name,"source":"keep_alive","details":details});
+        if let Some(parent)=path.parent(){let _=std::fs::create_dir_all(parent);}
+        if let Ok(mut file)=std::fs::OpenOptions::new().create(true).append(true).open(path) {let _=writeln!(file,"{record}");}
+    }
+    pub fn run() -> Result<(),String> {
+        let exe=std::env::current_exe().map_err(|_|"supervisor_executable_missing")?;
+        let installed=super::super::startup_identity::installed_executable().ok_or("supervisor_installation_missing")?;
+        if super::super::startup_identity::launch_role(&exe,Some(&installed))!=super::super::startup_identity::LaunchRole::Installed {return Err("supervisor_not_installed".into());}
+        let Some(_guard)=singleton(w!("Local\\DaybridgeWidgetKeepAlive"))? else {return Ok(());};
+        let data=PathBuf::from(std::env::var_os("APPDATA").ok_or("supervisor_data_missing")?).join("com.daybridge.widget");
+        let marker=data.join(super::super::EXPLICIT_EXIT_MARKER_FILE);
+        let log=data.join("logs/keep-alive-events.ndjson");
+        let mut policy=Policy::default();
+        let mut probe_failed=false;
+        event(&log,"process_watchdog_started",serde_json::json!({"implementation":"native","intervalSeconds":3}));
+        loop {
+            let owner=registered_owner(&exe);
+            let running=application_running(w!("Local\\DaybridgeWidgetApplication"));
+            let failed=owner.is_err() || running.is_err();
+            if failed && !probe_failed {event(&log,"process_watchdog_query_error",serde_json::json!({"error":"liveness_or_owner_probe_failed"}));}
+            probe_failed=failed;
+            match policy.tick(owner.ok(),marker.exists(),running.ok()) {
+                Action::Stop(reason)=>{event(&log,"process_watchdog_stopped",serde_json::json!({"reason":reason}));return Ok(());}
+                Action::Relaunch=>{
+                    // Recheck immediately before spawning so an intentional exit
+                    // or ownership change cannot race the three-miss delay.
+                    if marker.exists() || registered_owner(&exe)!=Ok(true) {continue;}
+                    if application_running(w!("Local\\DaybridgeWidgetApplication"))!=Ok(false) {continue;}
+                    use std::{os::windows::process::CommandExt,process::{Command,Stdio}};
+                    event(&log,"process_relaunch_requested",serde_json::json!({"reason":"widget_process_missing","consecutiveMisses":3}));
+                    match Command::new(&exe).current_dir(exe.parent().ok_or("supervisor_directory_missing")?).creation_flags(0x08000000).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+                        Ok(child)=>event(&log,"process_relaunch_started",serde_json::json!({"pid":child.id()})),
+                        Err(_)=>event(&log,"process_relaunch_error",serde_json::json!({"error":"spawn_failed"})),
+                    }
+                }
+                Action::Wait=>{}
+            }
+            std::thread::sleep(Duration::from_secs(3));
+        }
+    }
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        #[test]
+        fn kernel_liveness_does_not_count_the_supervisor_and_disappears_after_exit() {
+            let name=format!("Local\\DaybridgeSupervisorTest-{}",std::process::id()).encode_utf16().chain(Some(0)).collect::<Vec<_>>();
+            let name=PCWSTR(name.as_ptr());
+            assert_eq!(application_running(name),Ok(false));
+            let guard=singleton(name).unwrap().unwrap();
+            assert_eq!(application_running(name),Ok(true));
+            assert!(singleton(name).unwrap().is_none());
+            drop(guard);
+            assert_eq!(application_running(name),Ok(false));
+        }
+    }
+}
+
+pub fn run_if_requested(args:&[std::ffi::OsString])->Option<Result<(),String>> {
+    if args.first().and_then(|s|s.to_str())!=Some("--process-supervisor"){return None;}
+    if args.len()!=1{return Some(Err("invalid_supervisor_arguments".into()));}
+    #[cfg(windows)] {Some(native::run())}
+    #[cfg(not(windows))] {Some(Ok(()))}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn relaunch_requires_three_consecutive_confirmed_misses() {
+        let mut p=Policy::default();
+        assert_eq!(p.tick(Some(true),false,Some(false)),Action::Wait);
+        assert_eq!(p.tick(Some(true),false,Some(false)),Action::Wait);
+        assert_eq!(p.tick(Some(true),false,None),Action::Wait);
+        assert_eq!(p.tick(Some(true),false,Some(false)),Action::Wait);
+        assert_eq!(p.tick(Some(true),false,Some(false)),Action::Wait);
+        assert_eq!(p.tick(Some(true),false,Some(false)),Action::Relaunch);
+        assert_eq!(p.tick(Some(true),false,Some(true)),Action::Wait);
+    }
+    #[test]
+    fn explicit_exit_and_changed_owner_never_relaunch() {
+        for (owner,exit,reason) in [(Some(true),true,"explicit_exit"),(Some(false),false,"startup_owner_changed")] {
+            let mut p=Policy::default();
+            for _ in 0..5{assert_eq!(p.tick(owner,exit,Some(false)),Action::Stop(reason));}
+        }
+    }
+    #[test]
+    fn failed_owner_probe_does_not_launch_and_resets_misses() {
+        let mut p=Policy::default();
+        p.tick(Some(true),false,Some(false));p.tick(Some(true),false,Some(false));
+        assert_eq!(p.tick(None,false,Some(false)),Action::Wait);
+        assert_eq!(p.tick(Some(true),false,Some(false)),Action::Wait);
+    }
+}
