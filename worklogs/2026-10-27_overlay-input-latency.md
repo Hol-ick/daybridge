@@ -15,7 +15,21 @@
 - [x] 펼치기는 즉시 state를 바꾸고 layout effect에서 native region을 요청한다. 네이티브 응답은 state를 덮어쓰지 않는다. 접기 transition과 native click-through 영역은 유지한다.
 - [x] native region 적용 뒤의 로그 I/O를 worker로 넘기고 telemetry command도 async worker에서 기록한다. 로그 이벤트와 surface-ready 계약은 유지한다.
 - [x] 보류된 reply/늦은 reply/실패 응답 fixture에서 즉시 반응·접기 보존·오류 처리 검사를 통과했다. 최초 green 펼치기 127ms.
-- [ ] 관련 JS/native/typecheck/frontend build와 최종 시각 검증을 마친다.
-- [ ] 서명된 0.2.208을 검증한 뒤 운영 설치하고, 실제 운영 WebView에서 반복 펼치기/접기와 메모·설정·Run·desktop 부재를 확인한다. 최종 재실행으로 debug port를 닫는다.
+- [x] 관련 JS/native/typecheck/frontend build와 최종 시각 검증을 마친다.
+- [x] 서명된 0.2.208을 검증한 뒤 운영 설치하고, 실제 운영 WebView에서 반복 펼치기/접기와 메모·설정·Run·desktop 부재를 확인한다. 최종 재실행으로 debug port를 닫는다.
 
 이 변경은 확인된 입력 대기 구조를 수정한다. 사용자 환경에서 3초가 발생한 단일 외부 원인을 확정하거나 장기 지연이 모두 사라졌다고 판정하지 않는다.
+
+## 운영 반영 결과
+
+소스 `463538ae05d6a423ad6eb3fd3e4db038325523d8`의 서명된 **0.2.208**을 실제 운영 설치했다. Native 69/69, 관련 JS 21/21, TypeScript, Vite build, 독립 추출 payload 10검사가 통과했다. 설치 EXE hash는 검증한 payload와 일치한다. 최종 fixture는 103ms에 펼쳐졌고 보류된 native reply, 늦은 reply, 실패 reply의 상태/오류 처리가 통과했다. 펼친/접힌 최종 fixture 이미지를 실제 열어 배치·잘림을 확인했다.
+
+설치된 운영 UI 소유 프로세스의 자식 WebView라는 것을 확인한 loopback 연결에서 실제 위젯을 5회씩 펼치고 접었다. 펼치기 click→DOM update+2 frames는 **168/90/54/54/67ms**, 접기는 **64/45/75/57/76ms**였다. DOM 변경 자체는 펼치기 1.7~3.5ms였다. 이 숫자는 완전한 CSS animation 종료까지의 시간이 아니다. 실제 운영 expanded 이미지도 애니메이션 종료 후 열어 확인했고 기존 light palette와 카드/도구/하단 요약의 배치가 유지됐다. 테스트는 CDP 입력이며 Windows의 물리 마우스 입력 전 구간을 대체하지 않는다. 현재 짧은 관측에서 3초는 재현되지 않았다.
+
+측정 후 정상 실행으로 다시 시작해 9338 diagnostic/5188 preview listener가 모두 닫힌 것을 확인했다. 실제 새 운영 identity는 `0.2.208+e510c854b2e6`, native 로그의 revision은 위 source와 일치한다. 원래 runtime 295파일 모두 byte-identical, 일정 5개 전체 block 내용 동일, memo state/archive 2파일·보호 JSON 15파일 hash 동일, 브라우저 preference 6항목 동일, pointer/profile/Run canonical과 위젯 native 표시·단축키 등록 정상이다. Desktop shortcut은 없고 Start menu target은 유지됐다. source의 native 경량 감시자/보조 창 해제 구조와 메모 저장 protocol을 유지했다.
+
+근거는 private latency208의 input-red/input-green, before/after-interaction, input-summary, native/related/typecheck/frontend-build, payload, installation-208, normal-restart, preservation-result, cleanup-shortcuts, after-standard 자료다. 최초 backup utility의 297은 dot directory 2개를 포함한 집계이고 실제 파일은 295개다. 로그 원본은 보존했으며 Windows 재부팅·로그오프·공개 릴리스·push·유료 Actions를 실행하지 않았다. 실제 마우스 체감 확인에서 사용자는 반응이 거의 없다고 답했다. 이 문제는 미해결이며 CDP 수치를 물리 입력의 정상 동작으로 인정하지 않는다. Windows hit-testing과 입력 전달을 추가 조사한다. 사용자 보고의 간헐 3초가 장시간 사용까지 완전히 사라졌다고 확정하지 않는다.
+
+## 사용자 재검증 실패 후 추가 조사
+
+실제 마우스에서 거의 반응이 없다는 사용자 보고를 받았다. native Win32 WindowFromPoint를 읽은 한 시점에는 위젯의 세 지점이 모두 ShellExperienceHost의 새 알림 CoreWindow로 매핑됐다. 후속 조회에서는 그 알림 창이 cloaked/zero-height 상태여서, 일시적인 toast 가림과 지속적인 클릭 전달 문제를 구분해야 한다. 다른 앱·알림 설정을 변경하거나 종료하지 않았다. 지원 CUA inventory에도 Daybridge tool window는 여전히 노출되지 않는다.

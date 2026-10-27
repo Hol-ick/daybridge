@@ -299,7 +299,7 @@ function sendHtml(response, status, markup) {
   response.writeHead(status, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
   response.end(`<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Daybridge Calendar</title><style>body{margin:0;display:grid;min-height:100vh;place-items:center;background:#15161a;color:#f5f5f6;font:15px/1.6 system-ui,sans-serif}.card{width:min(360px,calc(100% - 40px));padding:28px;border:1px solid #30323a;border-radius:14px;background:#1e2026;box-shadow:0 18px 60px #0005}strong{display:block;font-size:20px;margin-bottom:8px}p{margin:0;color:#b7bac4}</style><main class="card">${markup}</main></html>`);
 }
-async function writeEvent(config, event) {
+async function writeEvent(event) {
   await atomicWrite(join(DATA_DIR, "events", event.activityDate, event.id + ".json"), event);
   await enqueueHandoff({ dataDir: DATA_DIR, event });
   return false; // Delivery is acknowledged only after local commit.
@@ -317,9 +317,9 @@ async function handleReport(body) {
   quest.status = status; quest.state = status === "not_started" ? "ready" : status === "paused" ? "deferred" : status; quest.steps = normalizeSteps(body.steps, Array.isArray(quest.steps) ? quest.steps : []); quest.progress = { completed: quest.steps.filter((step) => step.completed).length, total: quest.steps.length }; quest.currentAction = sanitizeText(body.nextAction, 240); quest.updatedAt = now();
   const report = { id: randomUUID(), occurredAt: quest.updatedAt, status, note: sanitizeText(body.note), nextAction: sanitizeText(body.nextAction, 240), source: "daybridge" };
   quest.reports = [...(Array.isArray(quest.reports) ? quest.reports : []), report].slice(-20); board.generatedAt = now(); board.sourceCoverage = Array.isArray(board.sourceWarnings) && board.sourceWarnings.length ? "attention" : "connected";
-  const config = await loadConfig(); await atomicWrite(path, board); await atomicWrite(join(DATA_DIR, "boards", "latest.json"), board);
+  await atomicWrite(path, board); await atomicWrite(join(DATA_DIR, "boards", "latest.json"), board);
   const event = { schemaVersion: 1, id: report.id, eventType: "quest_status_report", activityDate, occurredAt: report.occurredAt, source: "daybridge", sensitivity: "sanitized", quest: { id: quest.id, missionId: quest.missionId || null, title: sanitizeText(quest.title, 180), project: sanitizeText(quest.project, 100), status: quest.status, state: quest.state, progress: quest.progress, carryoverCount: quest.carryoverCount || 0, firstStep: sanitizeText(quest.firstStep, 240), doneWhen: sanitizeText(quest.doneWhen, 240), sourceLabel: sanitizeText(quest.sourceLabel, 100), sourcePath: sanitizeText(quest.sourcePath, 220) }, report };
-  const mirrored = await writeEvent(config, event);
+  const mirrored = await writeEvent(event);
   await recordActivity(DATA_DIR, { activityDate, occurredAt: report.occurredAt, action: "status_changed", subject: activitySubject({ id: quest.id, questId: quest.id, title: quest.title }), details: { status: quest.status } });
   return { status: 200, body: responseBody(board, mirrored ? "connected" : "local", mirrored) };
 }
@@ -373,7 +373,6 @@ async function handleManualQuest(body) {
   board.quests = [...board.quests, quest];
   board.generatedAt = occurredAt;
   board.sourceCoverage = Array.isArray(board.sourceWarnings) && board.sourceWarnings.length ? "attention" : "connected";
-  const config = await loadConfig();
   await atomicWrite(path, board);
   await atomicWrite(join(DATA_DIR, "boards", "latest.json"), board);
   const event = {
@@ -386,7 +385,7 @@ async function handleManualQuest(body) {
     sensitivity: "sanitized",
     quest: { id: quest.id, title: quest.title, project: quest.project, status: quest.status, estimateMinutes: quest.estimateMinutes, sourceLabel: quest.sourceLabel, sourcePath: quest.sourcePath },
   };
-  const mirrored = await writeEvent(config, event);
+  const mirrored = await writeEvent(event);
   await recordActivity(DATA_DIR, { activityDate, occurredAt, action: "task_added", subject: activitySubject({ id: quest.id, questId: quest.id, title: quest.title }), details: { durationMinutes } });
   const schedule = await rebuildSchedule(activityDate);
   if (!schedule) return { status: 500, body: { error: "The task was saved but its schedule could not be rebuilt." } };
@@ -512,8 +511,12 @@ async function syncQuestFromScheduleBlockReport(activityDate, schedule, reportRe
   const questId = typeof reportResult?.block?.taskId === "string" ? reportResult.block.taskId : "";
   if (!questId || !schedule || !Array.isArray(schedule.blocks)) return null;
   const path = boardPath(activityDate);
-  const inbox = await readScheduleInbox(activityDate);
-  const board = mergeInboxIntoBoard(await readJson(path), inbox);
+  let board = await readJson(path);
+  // Existing local tasks need no external inbox discovery to record a click.
+  // Missing tasks still import their source before applying the report.
+  if (!board?.quests?.some((item) => item?.id === questId)) {
+    board = mergeInboxIntoBoard(board, await readScheduleInbox(activityDate));
+  }
   const quest = board?.quests?.find((item) => item?.id === questId);
   if (!quest) return null;
   const focusBlocks = schedule.blocks.filter((block) => block?.type === "focus" && (block.questId === questId || block.taskId === questId));
@@ -705,11 +708,10 @@ async function handleScheduleBlockReport(body) {
   try { result = await reportScheduleBlock(DATA_DIR, activityDate, body); } catch (error) { if (error instanceof StoreError) throw error; return { status: 400, body: { error: error instanceof Error ? sanitizeText(error.message, 160) : "Invalid block report." } }; }
   if (!result) return { status: 404, body: { error: "No schedule exists for this date." } };
   if (!result.schedule) return { status: 404, body: { error: "Schedule block was not found." } };
-  await syncQuestFromScheduleBlockReport(activityDate, result.schedule, result.report);
-  if (result.autoStarted) await syncQuestFromScheduleBlockReport(activityDate, result.schedule, result.autoStarted);
-  const config = await loadConfig();
+  let board = await syncQuestFromScheduleBlockReport(activityDate, result.schedule, result.report);
+  if (result.autoStarted) board = await syncQuestFromScheduleBlockReport(activityDate, result.schedule, result.autoStarted) || board;
   const event = { schemaVersion: 1, id: result.report.id, eventType: "schedule_block_report", activityDate, occurredAt: result.report.occurredAt, source: "daybridge", sensitivity: "sanitized", block: result.report.block, report: { id: result.report.id, occurredAt: result.report.occurredAt, status: result.report.status, note: result.report.note, source: "daybridge" } };
-  const mirrored = await writeEvent(config, event);
+  const mirrored = await writeEvent(event);
   await recordActivity(DATA_DIR, { activityDate, occurredAt: result.report.occurredAt, action: "status_changed", subject: activitySubject({ type: "schedule_block", id: result.report.block.id, questId: result.report.block.taskId, title: result.report.block.title }), details: { status: result.report.status } });
   let autoStartedMirrored = true;
   if (result.autoStarted) {
@@ -731,7 +733,7 @@ async function handleScheduleBlockReport(body) {
         automatic: true,
       },
     };
-    autoStartedMirrored = await writeEvent(config, autoStartedEvent);
+    autoStartedMirrored = await writeEvent(autoStartedEvent);
     await recordActivity(DATA_DIR, {
       activityDate,
       occurredAt: result.autoStarted.occurredAt,
@@ -740,7 +742,7 @@ async function handleScheduleBlockReport(body) {
       details: { status: result.autoStarted.status, automatic: true, reason: "previous_task_completed" },
     });
   }
-  return { status: 200, body: { schedule: result.schedule, nowFocus: nowFocus(result.schedule), autoStarted: result.autoStarted?.block || null, connection: mirrored && autoStartedMirrored ? "connected" : "local", eventRecorded: mirrored && autoStartedMirrored } };
+  return { status: 200, body: { board, schedule: result.schedule, nowFocus: nowFocus(result.schedule), autoStarted: result.autoStarted?.block || null, connection: mirrored && autoStartedMirrored ? "connected" : "local", eventRecorded: mirrored && autoStartedMirrored } };
 }
 async function handleScheduleBlockMove(body) {
   const activityDate = safeDate(body.activityDate || body.date);
@@ -749,7 +751,6 @@ async function handleScheduleBlockMove(body) {
   try { result = await moveScheduleBlock(DATA_DIR, activityDate, body); } catch (error) { if (error instanceof StoreError) throw error; return { status: 400, body: { error: error instanceof Error ? sanitizeText(error.message, 180) : "Invalid block move." } }; }
   if (!result) return { status: 404, body: { error: "No schedule exists for this date." } };
   if (!result.schedule) return { status: 404, body: { error: "Schedule block was not found." } };
-  const config = await loadConfig();
   const event = {
     schemaVersion: 1,
     id: result.movement.id,
@@ -765,7 +766,7 @@ async function handleScheduleBlockMove(body) {
       block: result.movement.block,
     },
   };
-  const mirrored = await writeEvent(config, event);
+  const mirrored = await writeEvent(event);
   const target = result.movement.targetBlockId ? result.schedule.blocks.find((block) => block?.id === result.movement.targetBlockId) : null;
   await recordActivity(DATA_DIR, { activityDate, occurredAt: result.movement.occurredAt, action: "task_reordered", subject: activitySubject({ type: "schedule_block", id: result.movement.block.id, questId: result.movement.block.questId, title: result.movement.block.title }), details: { position: result.movement.position, targetBlockId: result.movement.targetBlockId, targetTitle: target?.title, startAt: result.movement.block.startAt, endAt: result.movement.block.endAt } });
   return { status: 200, body: { schedule: result.schedule, nowFocus: nowFocus(result.schedule), connection: mirrored ? "connected" : "local", eventRecorded: mirrored } };
@@ -777,7 +778,6 @@ async function handleScheduleBlockDiscard(body) {
   try { result = await discardScheduleBlock(DATA_DIR, activityDate, body); } catch (error) { if (error instanceof StoreError) throw error; return { status: 400, body: { error: error instanceof Error ? sanitizeText(error.message, 180) : "Invalid block discard." } }; }
   if (!result) return { status: 404, body: { error: "No schedule exists for this date." } };
   if (!result.schedule) return { status: 404, body: { error: "Schedule block was not found." } };
-  const config = await loadConfig();
   const event = {
     schemaVersion: 1,
     id: result.discard.id,
@@ -788,7 +788,7 @@ async function handleScheduleBlockDiscard(body) {
     sensitivity: "sanitized",
     discard: { blockId: result.discard.blockId, questId: result.discard.questId, title: result.discard.title, units: result.discard.units },
   };
-  const mirrored = await writeEvent(config, event);
+  const mirrored = await writeEvent(event);
   await recordActivity(DATA_DIR, { activityDate, occurredAt: result.discard.occurredAt, action: "task_removed", subject: activitySubject({ type: "schedule_block", id: result.discard.blockId, questId: result.discard.questId, title: result.discard.title }), details: { reason: "today_schedule" } });
   return { status: 200, body: { schedule: result.schedule, nowFocus: nowFocus(result.schedule), connection: mirrored ? "connected" : "local", eventRecorded: mirrored } };
 }

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { access, realpath } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
-import { readJsonStrict } from "../storage/json-store.mjs";
+import { readJsonStrict, readJsonStrictSync } from "../storage/json-store.mjs";
 
 export function createRuntimeIdentity(bridgeVersion) {
   return { service: "daybridge", schemaVersion: 1, bridgeVersion, instanceId: randomUUID(), startedAt: new Date().toISOString() };
@@ -52,7 +52,9 @@ export async function runtimeHealth({ identity, dataDir, sourceRoot, locationPat
   const codes = [];
   let selected = null;
   try {
-    const pointer = await readJsonStrict(locationPath);
+    // The native 500ms liveness probe must not wait behind sync-drive work in
+    // libuv's filesystem pool. Bootstrap already reads this small local pointer.
+    const pointer = quick ? readJsonStrictSync(locationPath) : await readJsonStrict(locationPath);
     if (pointer && (typeof pointer.dataDirectory !== "string" || !isAbsolute(pointer.dataDirectory))) codes.push("pointer_invalid");
     else selected = pointer?.dataDirectory || envDataDir || defaultDataDir;
   } catch { codes.push("pointer_unreadable"); }

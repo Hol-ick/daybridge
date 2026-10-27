@@ -1,4 +1,5 @@
 const OBSERVED_READS = new Set(['/api/schedule', '/api/board', '/api/schedule/inbox', '/api/schedule-settings', '/api/health']);
+const OBSERVED_MUTATIONS = new Set(['/api/quests/manual', '/api/schedule/block-report', '/api/schedule/block-move', '/api/schedule/block-discard']);
 
 export function requestTiming({ method, path, log, clock = () => performance.now(), thresholdMs = 2000 }) {
   const started = clock();
@@ -10,7 +11,7 @@ export function requestTiming({ method, path, log, clock = () => performance.now
     handled() { handled ??= clock(); },
     committed() { committed ??= clock(); },
     finish({ status, disconnected = false } = {}) {
-      const mutation = method === 'POST' && path === '/api/quests/manual';
+      const mutation = method === 'POST' && OBSERVED_MUTATIONS.has(path);
       if (!mutation && (method !== 'GET' || !OBSERVED_READS.has(path))) return;
       const ended = clock();
       const totalMs = Math.round(ended - started);

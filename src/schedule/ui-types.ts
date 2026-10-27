@@ -63,6 +63,7 @@ export interface OverlayProps extends Omit<SettingsProps, "onClose" | "onSubmit"
   schedule?: UiSchedule | null;
   nowFocus?: NowFocus | null;
   onReportBlock?: ReportBlock;
+  pendingReportIds?: string[];
   onAddManualTask?: AddManualTask;
   onMoveBlock?: MoveBlock;
   onDiscardBlock?: (blockId: string) => unknown | Promise<unknown>;
@@ -95,6 +96,7 @@ export interface PointerDragState {
 export interface DragPreview {block: UiBlock; left: number; top: number; width: number; height: number}
 export interface ScheduleItemProps {
   block: UiBlock;
+  reporting?: boolean;
   privateMode: boolean;
   onMove?: MoveBlock;
   canDiscard?: boolean;

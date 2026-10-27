@@ -156,7 +156,7 @@ function OverlayTitle({ children, className = "", ...props }) {
 }
 
 /** @param {import("./ui-types").ScheduleItemProps} props */
-function OverlayScheduleItem({ block, privateMode, onMove, canDiscard = false, onStatusChange, onScheduleDragStart, onKeyboardMove, draggingBlockId, dropTargetId, dropPosition, swapRole, swapDirection, suppressClickRef }) {
+function OverlayScheduleItem({ block, reporting = false, privateMode, onMove, canDiscard = false, onStatusChange, onScheduleDragStart, onKeyboardMove, draggingBlockId, dropTargetId, dropPosition, swapRole, swapDirection, suppressClickRef }) {
   const kind = scheduleBlockKind(block);
   const status = block?.status;
   const actionable = kind === "focus" && status !== "completed" && status !== "deferred";
@@ -165,9 +165,10 @@ function OverlayScheduleItem({ block, privateMode, onMove, canDiscard = false, o
   const label = start;
   // Untimed todo lists can reorder cards (without inventing times) and can
   // also send an open card to the discard target.
-  const draggable = actionable && (typeof onMove === "function" || canDiscard);
+  const draggable = !reporting && actionable && (typeof onMove === "function" || canDiscard);
   const clickable = kind === "focus" && typeof onStatusChange === "function";
   const handleKeyDown = (/** @type {import("react").KeyboardEvent<HTMLLIElement>} */ event) => {
+    if (reporting) return;
     if (draggable && ["ArrowUp", "ArrowDown"].includes(event.key)) {
       event.preventDefault();
       onKeyboardMove?.(block.id, event.key);
@@ -179,7 +180,7 @@ function OverlayScheduleItem({ block, privateMode, onMove, canDiscard = false, o
     }
   };
   const handleClick = (/** @type {import("react").MouseEvent<HTMLLIElement>} */ event) => {
-    if (!clickable) return;
+    if (!clickable || reporting) return;
     if (suppressClickRef.current) {
       event.preventDefault();
       suppressClickRef.current = false;
@@ -200,6 +201,8 @@ function OverlayScheduleItem({ block, privateMode, onMove, canDiscard = false, o
       data-swap-role={swapRole || ""}
       data-status={status || "planned"}
       role={clickable ? "button" : undefined}
+      aria-busy={reporting || undefined}
+      aria-disabled={reporting || undefined}
       aria-label={clickable ? `${title} · ${blockStatusLabel(status)} · 클릭하여 상태 변경` : title}
       tabIndex={clickable ? 0 : undefined}
       onKeyDown={handleKeyDown}
@@ -210,7 +213,7 @@ function OverlayScheduleItem({ block, privateMode, onMove, canDiscard = false, o
     >
       <div className={styles.compactBlockTop}>
         {label ? <span className={styles.compactBlockTime}>{label}</span> : <span aria-hidden="true" />}
-        {clickable ? <span className={styles.compactBlockStatus} data-testid={`now-focus-overlay-status-${block.id}`}>{blockStatusLabel(status)}</span> : null}
+        {clickable ? <span className={styles.compactBlockStatus} data-testid={`now-focus-overlay-status-${block.id}`}>{reporting ? "저장 중" : blockStatusLabel(status)}</span> : null}
       </div>
       <OverlayTitle className={styles.compactBlockTitle} title={title} aria-label={title}>{title}</OverlayTitle>
     </li>
@@ -330,7 +333,7 @@ export function OverlaySettingsModal({ privateMode, onClose, showCloseButton = t
  * It owns no timer or state: the host decides which block is current.
  */
 /** @param {import("./ui-types").OverlayProps} props */
-export default function NowFocusOverlay({ schedule, nowFocus, onReportBlock, onAddManualTask, onMoveBlock, onDiscardBlock, settingsOpen = false, archiveOpen = false, onCloseMemoArchive, onOpenSettings, onOpenMemoArchive, onCloseSettings, onSaveSettings, onRefreshWidget, refreshingWidget = false, privateMode = false, dailyDefaults = [], onDailyDefaultsChange, dailyDefaultsLoading = false, scheduleSettings = {}, onScheduleSettingsChange, scheduleSettingsLoading = false, appearance = {}, onAppearanceChange, notice = "", storageDirectory = "", onStorageDirectoryChange, storageDirectoryLoading = false, magnetPulse = false }) {
+export default function NowFocusOverlay({ schedule, nowFocus, onReportBlock, pendingReportIds = [], onAddManualTask, onMoveBlock, onDiscardBlock, settingsOpen = false, archiveOpen = false, onCloseMemoArchive, onOpenSettings, onOpenMemoArchive, onCloseSettings, onSaveSettings, onRefreshWidget, refreshingWidget = false, privateMode = false, dailyDefaults = [], onDailyDefaultsChange, dailyDefaultsLoading = false, scheduleSettings = {}, onScheduleSettingsChange, scheduleSettingsLoading = false, appearance = {}, onAppearanceChange, notice = "", storageDirectory = "", onStorageDirectoryChange, storageDirectoryLoading = false, magnetPulse = false }) {
   const modalOpen = settingsOpen;
   const dragRef = useRef(/** @type {{point: {x: number, y: number} | null, inputType: string | null, cleanup: (() => void) | null, suppressClick: boolean}} */ ({ point: null, inputType: null, cleanup: null, suppressClick: false }));
   const pointerDragRef = useRef(/** @type {import("./ui-types").PointerDragState} */ ({ blockId: "", block: null, element: null, inputType: null, pointerId: null, startX: 0, startY: 0, offsetX: 0, offsetY: 0, width: 0, height: 0, started: false, cleanup: null }));
@@ -748,6 +751,7 @@ export default function NowFocusOverlay({ schedule, nowFocus, onReportBlock, onA
                 <OverlayScheduleItem
                   key={item.id ?? `${item.startAt}-${scheduleBlockTitle(item)}`}
                   block={item}
+                  reporting={pendingReportIds.includes(item.id)}
                   privateMode={privateMode}
                   onMove={onMoveBlock}
                   canDiscard={typeof onDiscardBlock === "function"}

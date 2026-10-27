@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import MemoArchivePanel from "./memo/MemoArchivePanel.jsx";
@@ -80,6 +80,8 @@ export default function ScheduleSurface() {
   const [overlayMagnetPulse, setOverlayMagnetPulse] = useState(false);
   const [privateMode, setPrivateMode] = useState(initialPrivateMode);
   const [notice, setNotice] = useState("");
+  const pendingReports = useRef(new Set());
+  const [pendingReportIds, setPendingReportIds] = useState(/** @type {string[]} */ ([]));
   const [refreshingWidget, setRefreshingWidget] = useState(false);
   const [dailyDefaultsDraft, setDailyDefaultsDraft] = useState(/** @type {import("./schedule/types").Routine[]} */ ([]));
   const [dailyDefaultsLoaded, setDailyDefaultsLoaded] = useState(false);
@@ -295,6 +297,7 @@ export default function ScheduleSurface() {
   }, [surface]);
 
   const reportBlock = useCallback(async (/** @type {string} */ blockId, /** @type {string} */ status) => {
+    if (pendingReports.current.has(blockId)) return false;
     const displayedDate = typeof schedule?.date === "string" ? schedule.date : "";
     // The midnight refresh and the user's click can overlap. Never send an
     // action for a card rendered from a different day's schedule.
@@ -306,6 +309,8 @@ export default function ScheduleSurface() {
       void loadSchedule({ quiet: true });
       return false;
     }
+    pendingReports.current.add(blockId);
+    setPendingReportIds([...pendingReports.current]);
     try {
       const result = await readJson(await fetchBridge(`${BRIDGE_URL}/api/schedule/block-report`, {
         method: "POST",
@@ -319,14 +324,18 @@ export default function ScheduleSurface() {
         ? (autoStartedTitle ? `${autoStartedTitle}을 진행 중으로 바꿨어요` : "집중 시간을 완료했어요")
         : "이 작업은 다음 계획으로 넘겼어요", result));
       recordRuntimeEvent("schedule_block_reported", { date: activityDate, blockId, status, autoStartedBlockId: result?.autoStarted?.id || null });
-      void refresh();
+      if (result.board) applyBoard(result.board);
+      else void refresh();
       return true;
     } catch (error) {
       recordRuntimeEvent("schedule_block_report_error", { date: activityDate, blockId, status, error: errorMessage(error) });
       setNotice("진행 상태를 저장하지 못했어요");
       return false;
+    } finally {
+      pendingReports.current.delete(blockId);
+      setPendingReportIds([...pendingReports.current]);
     }
-  }, [activityDate, loadSchedule, refresh, schedule]);
+  }, [activityDate, applyBoard, loadSchedule, refresh, schedule]);
 
   const moveBlock = useCallback(async (/** @type {string} */ blockId, /** @type {string} */ targetBlockId, /** @type {"before" | "after"} */ position) => {
     try {
@@ -484,6 +493,7 @@ export default function ScheduleSurface() {
       nowFocus={nowFocus}
       privateMode={privateMode}
       onReportBlock={(blockId, status) => { void reportBlock(blockId, status); }}
+      pendingReportIds={pendingReportIds}
       onAddManualTask={addManualTask}
       onMoveBlock={moveBlock}
       onDiscardBlock={discardBlock}

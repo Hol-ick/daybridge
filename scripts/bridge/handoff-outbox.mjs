@@ -52,13 +52,12 @@ export async function flushHandoffOutbox({ dataDir, sinkDir, limit = 20, onDeliv
   const candidates = [];
   // Scanning old receipts is not a transaction. Recheck pending candidates
   // under the gate before any external write can observe a partial commit.
-  for (let offset = 0; offset < names.length; offset += 16) {
-    const batch = await Promise.all(names.slice(offset, offset + 16).map(async name => {
-      const record = validate(await readJsonStrict(join(directory, name)));
-      if (name !== record.event.id + ".json") throw new StoreError("invalid_outbox", "Outbox filename and event ID disagree.");
-      return { path: join(directory, name), record };
-    }));
-    candidates.push(...batch.filter(item => item.record.state === "pending"));
+  // Leave filesystem workers available for interactive reads and commits.
+  for (const name of names) {
+    const path = join(directory, name);
+    const record = validate(await readJsonStrict(path));
+    if (name !== record.event.id + ".json") throw new StoreError("invalid_outbox", "Outbox filename and event ID disagree.");
+    if (record.state === "pending") candidates.push({ path, record });
   }
   if (!target || !candidates.length) return { sent: 0, pending: candidates.length, failed: 0 };
   let alreadySent = 0;
