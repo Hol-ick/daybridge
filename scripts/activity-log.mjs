@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { atomicWriteJson, readJsonStrict, StoreError } from "./storage/json-store.mjs";
-import { runStoreOperation } from "./storage/date-transaction.mjs";
+import { runStoreOperation, withStoreLease } from "./storage/date-transaction.mjs";
 import { transactionContext } from "./storage/transaction-context.mjs";
 
 const ACTIONS = new Set(["task_added", "status_changed", "task_reordered", "task_removed", "schedule_rebuilt", "schedule_settings_changed", "daily_defaults_changed"]);
@@ -135,20 +135,22 @@ export async function readActivityLog(dataDir, activityDate, { limit = 200 } = {
 export async function projectActivityLog(dataDir, activityDate, { onSnapshot } = {}) {
   // JSON is the committed authority; text exports are repairable projections.
   // Keep legacy NDJSON untouched so migration never destroys its evidence.
-  const snapshot = await runStoreOperation(dataDir, assertDate(activityDate), async () => {
-    const records = await readAll(dataDir, activityDate);
-    const committed = await readJsonStrict(join(dataDir, "activity", `${activityDate}.json`));
-    return { records, source: JSON.stringify(committed?.records) };
-  });
-  await onSnapshot?.();
-  await atomicWrite(join(dataDir, "activity", `${activityDate}.committed.ndjson`), snapshot.records.map(r => JSON.stringify(r)).join("\n") + (snapshot.records.length ? "\n" : ""));
-  await atomicWrite(activityMarkdownPath(dataDir, activityDate), renderMarkdown(activityDate, snapshot.records));
-  return await runStoreOperation(dataDir, activityDate, async () => {
-    const path = join(dataDir, "activity", `${activityDate}.json`);
-    const committed = await readJsonStrict(path);
-    if (!committed) return;
-    const projectionPending = JSON.stringify(committed.records) !== snapshot.source;
-    if (committed.projectionPending !== projectionPending) await atomicWriteJson(path, { ...committed, projectionPending });
+  return await withStoreLease({ dataDir, date: assertDate(activityDate), kind: "activity-projection" }, async () => {
+    const snapshot = await runStoreOperation(dataDir, activityDate, async () => {
+      const records = await readAll(dataDir, activityDate);
+      const committed = await readJsonStrict(join(dataDir, "activity", `${activityDate}.json`));
+      return { records, source: JSON.stringify(committed?.records) };
+    });
+    await onSnapshot?.();
+    await atomicWrite(join(dataDir, "activity", `${activityDate}.committed.ndjson`), snapshot.records.map(r => JSON.stringify(r)).join("\n") + (snapshot.records.length ? "\n" : ""));
+    await atomicWrite(activityMarkdownPath(dataDir, activityDate), renderMarkdown(activityDate, snapshot.records));
+    return await runStoreOperation(dataDir, activityDate, async () => {
+      const path = join(dataDir, "activity", `${activityDate}.json`);
+      const committed = await readJsonStrict(path);
+      if (!committed) return;
+      const projectionPending = JSON.stringify(committed.records) !== snapshot.source;
+      if (committed.projectionPending !== projectionPending) await atomicWriteJson(path, { ...committed, projectionPending });
+    });
   });
 }
 

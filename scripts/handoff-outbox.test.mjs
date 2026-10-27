@@ -212,7 +212,7 @@ test("legacy activity is preserved and projection failure does not erase committ
   } finally { await f.close(); }
 });
 
-test("an older projection cannot acknowledge a newer activity snapshot", async () => {
+test("projection writers serialize independently while newer local activity commits", async () => {
   const f=await startFixtureBridge();
   let release,entered;
   const reached=new Promise(resolve=>{entered=resolve;});
@@ -222,11 +222,12 @@ test("an older projection cannot acknowledge a newer activity snapshot", async (
     await recordActivity(f.dataDir,{activityDate:date,action:"task_added",subject:{title:"fixture old"}});
     old=projectActivityLog(f.dataDir,date,{onSnapshot:async()=>{entered();await blocked;}});
     await reached;
-    await recordActivity(f.dataDir,{activityDate:date,action:"task_added",subject:{title:"fixture new"}});
-    assert.equal((await readJsonStrict(join(f.dataDir,"activity",date+".json"))).projectionPending,false);
-    release();await old;
-    assert.equal((await readJsonStrict(join(f.dataDir,"activity",date+".json"))).projectionPending,true);
-    await repairActivityProjections(f.dataDir);
+    await withDateTransaction({dataDir:f.dataDir,date},async()=>{
+      await recordActivity(f.dataDir,{activityDate:date,action:"task_added",subject:{title:"fixture new"}});
+    });
+    const next=projectActivityLog(f.dataDir,date);
+    assert.equal(await Promise.race([next.then(()=>"overlapped"),new Promise(resolve=>setTimeout(()=>resolve("waiting-for-projection-only"),100))]),"waiting-for-projection-only");
+    release();await old;await next;
     assert.equal((await readActivityLog(f.dataDir,date)).length,2);
     assert.match(await readFile(join(f.dataDir,"activity",date+".md"),"utf8"),/fixture new/);
     assert.equal((await readJsonStrict(join(f.dataDir,"activity",date+".json"))).projectionPending,false);

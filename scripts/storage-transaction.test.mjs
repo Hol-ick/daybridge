@@ -8,7 +8,7 @@ import { compile } from "./compile-quests.mjs";
 import { startFixtureBridge } from "./test-support/fixture-bridge.mjs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { withDateTransaction } from "./storage/date-transaction.mjs";
+import { withDateTransaction, withStoreLease } from "./storage/date-transaction.mjs";
 import { readJsonStrict } from "./storage/json-store.mjs";
 
 const DATE = "2099-01-02";
@@ -234,4 +234,11 @@ test("warm journal metadata detects external corruption and prepared crash recov
   await worker("crash",root,"",23);
   assert.equal((await loadSchedule(root,DATE)).marker,"recovered");
   assert.equal((await readJsonStrict(path)).state,"settled");
+}));
+
+test("a dead projection lease is recovered without holding the local store gate", async () => fixture(async root => {
+  await worker("projection-lease-crash",root,"",23);
+  assert.equal(await loadSchedule(root,DATE),null);
+  assert.equal(await withStoreLease({dataDir:root,date:DATE,kind:"activity-projection"},async()=>"recovered"),"recovered");
+  assert.equal(await readJsonStrict(join(root,".transactions",`activity-projection-${DATE}.lock`)),null);
 }));

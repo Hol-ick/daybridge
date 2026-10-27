@@ -217,3 +217,15 @@ export async function runStoreOperation(dataDir, date, operation) {
   if (context && context.dataDir === resolve(dataDir)) return await operation();
   return await withDateTransaction({ dataDir, date }, async () => ({ result: await operation() }));
 }
+
+// Independent repair work may wait on its own lease, never on the store gate.
+export async function withStoreLease({ dataDir, date, kind }, operation) {
+  if (!validDate(date) || !/^[a-z][a-z-]{0,32}$/.test(kind || "")) throw new TypeError("Invalid store lease.");
+  if (transactionContext.getStore()) throw new StoreError("lease_before_commit", "Acquire repair leases only after the local transaction commits.");
+  const root = resolve(dataDir);
+  const directory = join(root, ".transactions");
+  await mkdir(directory, { recursive: true });
+  await assertPhysicalBoundary(root, directory, false);
+  const release = await acquire(join(directory, `${kind}-${date}.lock`), date);
+  try { return await operation(); } finally { await release(); }
+}

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { compile } from "../compile-quests.mjs";
 import { loadSchedule, reportScheduleBlock } from "../schedule-store.mjs";
-import { withDateTransaction } from "../storage/date-transaction.mjs";
+import { withDateTransaction, withStoreLease } from "../storage/date-transaction.mjs";
 
 const [mode, dataDir, date, extra] = process.argv.slice(2);
 async function compileAfterContention(options) {
@@ -46,6 +46,8 @@ if (mode === "reports") {
     if (acquired < Number(extra) && Date.now() >= deadline) throw new Error("Lock handover stress deadline exceeded");
   }
   console.log(JSON.stringify({ acquired, conflicts }));
+} else if (mode === "projection-lease-crash") {
+  await withStoreLease({ dataDir, date, kind: "activity-projection" }, async () => { process.exit(23); });
 } else if (mode === "read") {
   console.log(JSON.stringify(await loadSchedule(dataDir, date)));
 } else if (mode === "compile" || mode === "compile-default") {
