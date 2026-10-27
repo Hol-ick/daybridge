@@ -46,11 +46,15 @@ pub async fn export_memo_archive(app: tauri::AppHandle, window: tauri::WebviewWi
 }
 
 #[tauri::command]
-pub fn close_memo_archive(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+pub async fn close_memo_archive(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
     if window.label() != "archive" { return Err("archive_access_denied".into()); }
     if super::quick_memo::has_active_session(&app) { return Err("close_not_finalized".into()); }
-    window.hide().map_err(|_| "archive_close_failed")?;
+    super::quick_memo::begin_window_release(&app)?;
+    let released=super::secondary_windows::release(window).await;
     use tauri::Emitter;
-    app.emit("memo-archive-visibility", false).map_err(|_| "archive_close_failed")?;
+    let emitted=app.emit("memo-archive-visibility", false);
+    super::quick_memo::end_window_release(&app);
+    released?;
+    emitted.map_err(|_| "archive_close_failed")?;
     Ok(())
 }

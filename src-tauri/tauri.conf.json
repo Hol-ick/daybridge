@@ -13,6 +13,7 @@
     "windows": [
       {
         "label": "archive",
+        "create": false,
         "url": "index.html?surface=archive",
         "title": "Daybridge 메모 보관함",
         "width": 900,
@@ -46,6 +47,7 @@
       },
       {
         "label": "dashboard",
+        "create": false,
         "title": "Daybridge 관리",
         "width": 960,
         "height": 760,

@@ -10,6 +10,7 @@ mod quick_memo;
 mod memo_store;
 mod memo_hotkey;
 mod memo_archive;
+mod secondary_windows;
 mod startup_identity;
 mod overlay_recovery;
 mod automatic_update;
@@ -25,7 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Manager, PhysicalPosition, Position, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    Manager, PhysicalPosition, Position, WebviewWindow,
     WindowEvent, Emitter,
 };
 
@@ -877,40 +878,16 @@ fn start_overlay_visibility_watchdog(app: tauri::AppHandle) {
     });
 }
 
-fn dashboard_window(app: &tauri::AppHandle) -> tauri::Result<WebviewWindow> {
-    if let Some(window) = app.get_webview_window("dashboard") {
-        return Ok(window);
-    }
-
-    let window = WebviewWindowBuilder::new(
-        app,
-        "dashboard",
-        WebviewUrl::App("index.html?surface=dashboard".into()),
-    )
-    .title("Daybridge 관리")
-    .decorations(false)
-    .inner_size(960.0, 760.0)
-    .min_inner_size(660.0, 540.0)
-    .resizable(true)
-    .visible(false)
-    .background_color(tauri::window::Color(37, 37, 49, 255))
-    .build()?;
-    if let Err(error) = apply_taskbar_exclusion_style(&window) {
-        let _ = append_runtime_event(
-            app,
-            "dashboard_taskbar_style_error",
-            &json!({ "error": error }).to_string(),
-        );
-    }
-    Ok(window)
+fn dashboard_window(app: &tauri::AppHandle) -> Result<WebviewWindow, String> {
+    secondary_windows::get_or_create(app, "dashboard")
 }
 
-fn show_dashboard(app: &tauri::AppHandle) -> tauri::Result<()> {
+fn show_dashboard_now(app: &tauri::AppHandle) -> Result<(), String> {
     if automatic_update::preparing() { return Ok(()); }
     let _ = ensure_overlay_visible(app, "dashboard_open");
     let window = dashboard_window(app)?;
-    window.unminimize()?;
-    window.show()?;
+    window.unminimize().map_err(|e|e.to_string())?;
+    window.show().map_err(|e|e.to_string())?;
     if let Err(error) = apply_taskbar_exclusion_style(&window) {
         let _ = append_runtime_event(
             app,
@@ -918,7 +895,17 @@ fn show_dashboard(app: &tauri::AppHandle) -> tauri::Result<()> {
             &json!({ "error": error }).to_string(),
         );
     }
-    window.set_focus()?;
+    window.set_focus().map_err(|e|e.to_string())?;
+    Ok(())
+}
+
+fn show_dashboard(app: &tauri::AppHandle) -> Result<(), String> {
+    let app=app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(error)=show_dashboard_now(&app) {
+            let _=append_runtime_event(&app,"secondary_window_open_failed",&json!({"window":"dashboard","error":error}).to_string());
+        }
+    });
     Ok(())
 }
 
@@ -928,15 +915,17 @@ fn show_overlay(app: tauri::AppHandle) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn open_dashboard(app: tauri::AppHandle) -> Result<(), String> {
+async fn open_dashboard(app: tauri::AppHandle) -> Result<(), String> {
     if automatic_update::preparing() { return Err("update_in_progress".into()); }
-    show_dashboard(&app).map_err(|error| error.to_string())
+    tauri::async_runtime::spawn_blocking(move || show_dashboard_now(&app)).await.map_err(|e|e.to_string())?
 }
 
 #[tauri::command]
-fn open_dashboard_settings(app: tauri::AppHandle) -> Result<(), String> {
-    show_dashboard(&app).map_err(|error| error.to_string())?;
-    app.emit("daybridge:open-settings", ()).map_err(|error| error.to_string())
+async fn open_dashboard_settings(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        show_dashboard_now(&app)?;
+        app.emit("daybridge:open-settings", ()).map_err(|error| error.to_string())
+    }).await.map_err(|e|e.to_string())?
 }
 
 #[tauri::command]
@@ -1118,6 +1107,7 @@ fn exit_app(app: tauri::AppHandle, reason: Option<String>) {
 
 fn main() {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if let Some(result)=secondary_windows::run_check_if_requested(&args){std::process::exit(if result.is_ok(){0}else{2});}
     if let Some(result)=update_install::run_if_requested(&args){std::process::exit(if result.is_ok(){0}else{2});}
     if let Some(result) = package_validation::run_if_requested(&args) {
         match result {
@@ -1333,6 +1323,12 @@ fn main() {
                 );
                 api.prevent_close();
                 let app = window.app_handle();
+                if window.label() == "dashboard" {
+                    if let Some(release)=app.get_webview_window("dashboard") {
+                        tauri::async_runtime::spawn(async move { let _=secondary_windows::release(release).await; });
+                    }
+                    return;
+                }
                 if window.label() == "archive" { let _ = app.emit("memo-archive-visibility", false); }
                 // Window dismissal must leave the tray and global memo shortcut alive.
                 // Only an explicit quit action ends the background application.
@@ -1342,6 +1338,8 @@ fn main() {
                 }
             }
             if let WindowEvent::Destroyed = event {
+                if window.label()=="dashboard" { SETTINGS_MODAL_OPEN.store(false,Ordering::Relaxed); }
+                if window.label()=="archive" { let _=window.app_handle().emit("memo-archive-visibility",false); }
                 let _ = append_runtime_event(
                     &window.app_handle(),
                     "window_destroyed",

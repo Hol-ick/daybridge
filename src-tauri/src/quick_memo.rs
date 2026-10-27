@@ -4,7 +4,7 @@ use tauri::{Emitter, Manager};
 use super::memo_store::MemoRepository;
 
 #[derive(Default)]
-struct Lifecycle { active: bool, window_label: String, closed: Option<Value>, exit_reason: Option<String>, log_failures: u64 }
+struct Lifecycle { active: bool, closing: bool, window_label: String, closed: Option<Value>, exit_reason: Option<String>, log_failures: u64 }
 #[derive(Default)]
 pub struct MemoStore { pub(super) gate: Mutex<()>, lifecycle: Mutex<Lifecycle> }
 
@@ -70,6 +70,7 @@ pub async fn begin_memo_session(window: tauri::WebviewWindow, app: tauri::AppHan
         let store = worker_app.state::<MemoStore>();
         let _guard = store.gate.lock().map_err(|_| "store_busy")?;
         if super::automatic_update::preparing(){return Err("update_in_progress".into());}
+        if store.lifecycle.lock().map_err(|_| "store_busy")?.closing { return Err("window_closing".into()); }
         let repo = repository(&worker_app)?;
         let legacy = worker_app.path().app_local_data_dir().map_err(|_| "write_failed")?.join("quick-memo.txt");
         if repo.import_legacy_once(&legacy)? { log(&worker_app, "memo_legacy_imported", json!({"outcome":"success"})); }
@@ -106,13 +107,13 @@ pub async fn finalize_memo_session(window: tauri::WebviewWindow, app: tauri::App
 }
 
 pub fn show(app: &tauri::AppHandle) -> Result<(), String> {
-    open_archive(app)?;
-    let window = app.get_webview_window("archive").ok_or("window_failed")?;
-    window.emit("memo-focus", ()).map_err(|_| "window_failed".into())
+    open_archive(app)
 }
 
 #[tauri::command]
-pub fn open_quick_memo(app: tauri::AppHandle) -> Result<(), String> { show(&app) }
+pub async fn open_quick_memo(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || open_archive_now(&app)).await.map_err(|_| "archive_open_failed")?
+}
 
 #[tauri::command]
 pub fn hide_quick_memo(window: tauri::WebviewWindow, store: tauri::State<MemoStore>, hide_window: Option<bool>) -> Result<(), String> {
@@ -125,8 +126,24 @@ pub fn hide_quick_memo(window: tauri::WebviewWindow, store: tauri::State<MemoSto
 }
 
 pub fn open_archive(app: &tauri::AppHandle) -> Result<(), String> {
+    let app=app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if open_archive_now(&app).is_err() {
+            log(&app,"secondary_window_open_failed",json!({"window":"archive"}));
+            let _=app.emit("memo-archive-visibility",false);
+        }
+    });
+    Ok(())
+}
+
+fn open_archive_now(app: &tauri::AppHandle) -> Result<(), String> {
     if super::automatic_update::preparing(){return Err("update_in_progress".into());}
-    let window = app.get_webview_window("archive").ok_or("archive_open_failed")?;
+    let deadline=std::time::Instant::now()+std::time::Duration::from_secs(3);
+    while app.state::<MemoStore>().lifecycle.lock().map_err(|_|"store_busy")?.closing {
+        if std::time::Instant::now()>=deadline{return Err("archive_open_failed".into());}
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let window = super::secondary_windows::get_or_create(app,"archive")?;
     if !window.is_visible().unwrap_or(false) {
         if let Ok(Some(monitor)) = window.current_monitor() {
             if let Ok(size) = window.outer_size() {
@@ -156,7 +173,9 @@ fn archive_size_within_work_area(size:(u32,u32),area:(u32,u32),scale:f64)->(u32,
 }
 
 #[tauri::command]
-pub fn open_memo_archive_directory(app: tauri::AppHandle) -> Result<(), String> { open_archive(&app) }
+pub async fn open_memo_archive_directory(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || open_archive_now(&app)).await.map_err(|_| "archive_open_failed")?
+}
 
 pub fn request_exit(app: &tauri::AppHandle, reason: &str) {
     let store = app.state::<MemoStore>();
@@ -172,7 +191,18 @@ pub fn request_exit(app: &tauri::AppHandle, reason: &str) {
 }
 
 pub fn has_active_session(app: &tauri::AppHandle) -> bool {
-    app.state::<MemoStore>().lifecycle.lock().map(|life| life.active).unwrap_or(true)
+    app.state::<MemoStore>().lifecycle.lock().map(|life| life.active || life.closing).unwrap_or(true)
+}
+
+pub(super) fn begin_window_release(app:&tauri::AppHandle) -> Result<(),String> {
+    let store=app.state::<MemoStore>();
+    let mut life=store.lifecycle.lock().map_err(|_|"store_busy")?;
+    if life.active || life.closing {return Err("close_not_finalized".into());}
+    life.closing=true;
+    Ok(())
+}
+pub(super) fn end_window_release(app:&tauri::AppHandle) {
+    if let Ok(mut life)=app.state::<MemoStore>().lifecycle.lock(){life.closing=false;}
 }
 
 #[tauri::command]

@@ -1,3 +1,4 @@
+import { loadCalendarSdk } from "./calendar-sdk.mjs";
 const READ_ONLY_SCOPE = "https://www.googleapis.com/auth/calendar.readonly";
 
 /**
@@ -14,7 +15,7 @@ export function createGoogleCalendarAdapter({ googleApi, calendarId = "primary" 
       if (!date || !timeZone || !timeMin || !timeMax || !oauth?.client || !oauth?.token) {
         throw new TypeError("A date range and in-memory OAuth material are required.");
       }
-      const sdk = googleApi || (await import("googleapis")).google;
+      const sdk = googleApi || await loadCalendarSdk();
       const redirectUri = oauth.client.redirectUris?.[0];
       const auth = new sdk.auth.OAuth2(oauth.client.clientId, oauth.client.clientSecret, redirectUri);
       auth.setCredentials({

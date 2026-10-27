@@ -104,7 +104,7 @@ fn can_apply(app: &tauri::AppHandle) -> bool {
         || ["archive", "dashboard"].iter().any(|label| {
             app.get_webview_window(label)
                 .map(|w| w.is_visible().unwrap_or(true))
-                .unwrap_or(true)
+                .unwrap_or(false)
         });
     eligible(
         idle,
@@ -114,15 +114,21 @@ fn can_apply(app: &tauri::AppHandle) -> bool {
     )
 }
 
-pub fn surface_ready(app: &tauri::AppHandle, surface: &str) {
-    let bit = match surface {
+fn surface_bit(surface: &str) -> u8 {
+    match surface {
         "overlay" => 1,
         "archive" => 2,
         "dashboard" => 4,
-        _ => return,
-    };
+        _ => 0,
+    }
+}
+fn startup_ready(bits:u8, required:u8) -> bool { required!=0 && bits&required==required }
+pub fn surface_ready(app: &tauri::AppHandle, surface: &str) {
+    let bit=surface_bit(surface);
+    if bit==0 { return; }
     let bits = SURFACES.fetch_or(bit, Ordering::AcqRel) | bit;
-    if bits != 7 || !super::bridge_is_reachable() {
+    let required=app.config().app.windows.iter().filter(|window|window.create).fold(0,|bits,window|bits|surface_bit(&window.label));
+    if !startup_ready(bits,required) || !super::bridge_is_reachable() {
         return;
     }
     let Some(path) = std::env::var_os("DAYBRIDGE_UPDATE_PLAN").map(PathBuf::from) else {
@@ -370,6 +376,12 @@ pub fn start(app: tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn startup_verification_waits_only_for_configured_eager_windows() {
+        assert!(!startup_ready(0,1));assert!(!startup_ready(4,1));
+        assert!(startup_ready(1,1));assert!(startup_ready(7,1));
+        assert!(!startup_ready(1,7));assert!(startup_ready(7,7));assert!(!startup_ready(0,0));
+    }
     #[cfg(windows)]
     #[test]
     fn initial_native_collapsed_region_is_ready_without_a_javascript_resize() {

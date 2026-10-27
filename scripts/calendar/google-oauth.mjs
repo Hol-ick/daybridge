@@ -5,6 +5,7 @@ import { dirname } from "node:path";
 
 import { googleCalendarStorage } from "./google-calendar-reader.mjs";
 import { READ_ONLY_SCOPE } from "./googleapis-adapter.mjs";
+import { loadCalendarSdk } from "./calendar-sdk.mjs";
 
 const DPAPI_PROTECT = [
   "Add-Type -AssemblyName System.Security",
@@ -81,7 +82,7 @@ async function atomicWrite(path, value, options = {}) {
 }
 
 async function oauthClient(credentials, redirectUri, googleApi) {
-  googleApi ||= (await import("googleapis")).google;
+  googleApi ||= await loadCalendarSdk();
   return new googleApi.auth.OAuth2(credentials.clientId, credentials.clientSecret, redirectUri);
 }
 
