@@ -4,9 +4,21 @@
 - Last updated: 2026-10-27 KST
 - Repository: https://github.com/Hol-ick/daybridge
 
+## Schedule latency repair — 2026-10-27
+
+The operating app is now **0.2.205**, built from `e6cd5bb`, with verified update signature, extracted installer payload, canonical app/owned bundled bridge and selected data/profile/Run context. The final bridge identity is `0.2.205+a88021c02061`. No Windows reboot/logoff, public release, paid Actions or push was performed.
+
+Manual saves now respond after the durable local transaction. Single-flight background delivery and activity export run afterward; scanning sent receipts, external sink I/O and text exports do not hold the store gate. Pending candidates are revalidated after recovery before external delivery. Activity exports use an independent cross-process lease and source comparison, keeping concurrent local saves free while preserving crash recovery. Settled journal validation uses checked file identities; final-value writes retain fsync, atomic replacement and recovery journals. The UI applies the returned board without another board GET. Manual-add logs now separate queue, handler, commit and response times.
+
+Actual operating-save samples improved from **5930/2681/2632ms** to **640/802/764ms** (median 2681 → 764ms, about 72% lower). Three final-frontend clicks using the installed operating bridge completed in **890/2170/1793ms**, with zero follow-up board reads and no page errors. One additional settled-render flow completed in 1038ms and was visually inspected after animation; the six-row insertion and final five-row list are readable. Native tool windows are still absent from both supported capture inventories, so browser-render evidence and native visible-window metadata remain distinct.
+
+The original five tasks retain their content, order and actual states, and no temporary test block remains. The normal rebuild normalized one task's redundant state metadata and default false positioning flag without changing its actual state. Fifteen protected files match the immediate pre-install snapshot; memo state/archive two files, backend settings and six browser preference entries (five active values) are preserved. The original memo archive also matches its prior verified hash. The earlier snapshot's lastClosed bookkeeping changed without an active/pending draft or archive-content change; that newer state was preserved. All original runtime files remain present, with 203 byte-identical. Runtime resource hashes, connected handoff with zero pending/failed, and native visibility without new native errors are verified.
+
+The initial whole regression run covered 218 cases (217 passed; the asynchronous Markdown expectation was corrected and its two-case suite passed). Subsequent affected suites passed: 22 delivery/manual/retry/runtime cases, 26 activity/outbox/storage cases, and a dead-projection-lease recovery case; strict types, frontend build and ten final installer-payload execution checks passed. See [the implementation and operating evidence](worklogs/2026-10-27_schedule-latency-fix.md).
+
 ## Operational reliability checkpoint — 2026-10-26
 
-The installed local application is **0.2.203**, built from `d337760c44f74b4aa7df659542c986ba7287838f`. Installation signature and extracted-payload hash match, startup registration targets the canonical installed executable, and the bundled bridge belongs to that process. This is a locally signed operational deployment; no paid Actions run or public release was initiated.
+That checkpoint installed **0.2.203**, built from `d337760c44f74b4aa7df659542c986ba7287838f`. Installation signature and extracted-payload hash match, startup registration targets the canonical installed executable, and the bundled bridge belongs to that process. This was a locally signed operational deployment; no paid Actions run or public release was initiated.
 
 Visibility recovery now verifies actual occlusion after changing native order, avoids ordering behind arbitrary shell/helper windows, and defers to notifications, full-screen applications, settings and active input. The healthy operational widget remained visible/topmost/unoccluded across four heartbeat observations with zero unnecessary recoveries. Native and process-supervisor streams are separate. Two malformed historical lines were archived with all original bytes intact; current native JSON lines and bridge structured/human-readable diagnostic writes are verified.
 
