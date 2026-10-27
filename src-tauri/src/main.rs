@@ -924,7 +924,9 @@ fn set_overlay_interaction_region(
         .map_err(|error| error.to_string())?
         .clamp(1, OVERLAY_CANVAS_HEIGHT - safe_y);
     apply_overlay_interaction_region(&window, safe_x, safe_y, safe_width, safe_height)?;
-    let _ = append_runtime_event(
+    // Disk and logger-lock waits must never hold the native UI thread or the
+    // interaction-region acknowledgement that the renderer receives.
+    tauri::async_runtime::spawn_blocking(move || { let _ = append_runtime_event(
         &app,
         "overlay_interaction_region_applied",
         &json!({
@@ -934,7 +936,7 @@ fn set_overlay_interaction_region(
             "height": safe_height,
         })
         .to_string(),
-    );
+    ); });
     Ok(())
 }
 
@@ -960,18 +962,20 @@ fn set_overlay_recovery_settings(app: tauri::AppHandle, settings: serde_json::Va
 }
 
 #[tauri::command]
-fn record_runtime_event(
+async fn record_runtime_event(
     app: tauri::AppHandle,
     event: String,
     details: String,
 ) -> Result<(), String> {
-    let result=append_runtime_event(&app, &event, &details);
-    if event=="surface_mounted" {
-        if let Ok(value)=serde_json::from_str::<serde_json::Value>(&details) {
-            if let Some(surface)=value["surface"].as_str(){automatic_update::surface_ready(&app,surface);}
+    tauri::async_runtime::spawn_blocking(move || {
+        let result=append_runtime_event(&app, &event, &details);
+        if event=="surface_mounted" {
+            if let Ok(value)=serde_json::from_str::<serde_json::Value>(&details) {
+                if let Some(surface)=value["surface"].as_str(){automatic_update::surface_ready(&app,surface);}
+            }
         }
-    }
-    result
+        result
+    }).await.map_err(|_| "runtime_log_worker_failed".to_string())?
 }
 
 #[tauri::command]

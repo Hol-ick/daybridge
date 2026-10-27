@@ -350,7 +350,6 @@ export default function NowFocusOverlay({ schedule, nowFocus, onReportBlock, onA
   const [taskOpen, setTaskOpen] = useState(false);
   const [taskResetSignal, setTaskResetSignal] = useState(0);
   const [expanded, setExpanded] = useState(false);
-  const skipNextExpandedRegionSyncRef = useRef(false);
   const [currentTime, setCurrentTime] = useState(() => new Date());
   useEffect(() => () => {
     if (swapTimerRef.current) window.clearTimeout(swapTimerRef.current);
@@ -628,12 +627,9 @@ export default function NowFocusOverlay({ schedule, nowFocus, onReportBlock, onA
     }
     if (next) {
       collapsePendingRef.current = false;
-      // The native canvas stays fixed. Expand only its clickable/visible
-      // region first, then let the card's CSS pull its top edge upward.
-      void setOverlayInteractionRegion({ height: targetExpandedHeight })
-        .then(() => { skipNextExpandedRegionSyncRef.current = true; })
-        .catch(() => { skipNextExpandedRegionSyncRef.current = false; })
-        .finally(() => setExpanded(true));
+      // A delayed native reply must not hold the visual response or reopen
+      // the card after a newer collapse click.
+      setExpanded(true);
     } else {
       if (taskOpen) {
         setTaskOpen(false);
@@ -647,13 +643,11 @@ export default function NowFocusOverlay({ schedule, nowFocus, onReportBlock, onA
     }
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!expanded || modalOpen) return undefined;
-    if (skipNextExpandedRegionSyncRef.current) {
-      skipNextExpandedRegionSyncRef.current = false;
-      return undefined;
-    }
-    void setOverlayInteractionRegion({ height: targetExpandedHeight });
+    void setOverlayInteractionRegion({ height: targetExpandedHeight }).catch(() => {
+      recordRuntimeEvent("overlay_region_update_error");
+    });
     return undefined;
   }, [expanded, modalOpen, targetExpandedHeight]);
 
