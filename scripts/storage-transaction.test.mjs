@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
@@ -241,4 +241,43 @@ test("a dead projection lease is recovered without holding the local store gate"
   assert.equal(await loadSchedule(root,DATE),null);
   assert.equal(await withStoreLease({dataDir:root,date:DATE,kind:"activity-projection"},async()=>"recovered"),"recovered");
   assert.equal(await readJsonStrict(join(root,".transactions",`activity-projection-${DATE}.lock`)),null);
+}));
+
+test("older settled recovery journals leave the active scan with their exact bytes preserved", async () => fixture(async root => {
+  const old='2099-01-01';
+  await saveSchedule(root,old,{date:old,mode:'todo',blocks:[],marker:'old schedule preserved'});
+  const directory=join(root,'.transactions');
+  const before=await readFile(join(directory,old+'.journal.json'),'utf8');
+  await loadSchedule(root,DATE);
+  await assert.rejects(readFile(join(directory,old+'.journal.json')),{code:'ENOENT'});
+  const archived=await readdir(join(directory,'settled'));
+  assert.equal(archived.length,1);
+  assert.equal(await readFile(join(directory,'settled',archived[0]),'utf8'),before);
+  assert.equal((await loadSchedule(root,old)).marker,'old schedule preserved');
+  await saveSchedule(root,old,{date:old,mode:'todo',blocks:[],marker:'edited old schedule'});
+  assert.equal((await loadSchedule(root,old)).marker,'edited old schedule');
+}));
+
+test("an older prepared journal is recovered before archival, while corrupt journals remain active", async () => fixture(async root => {
+  const old='2099-01-01';const directory=join(root,'.transactions');await mkdir(directory);
+  const path=join(directory,old+'.journal.json');
+  await writeFile(path,JSON.stringify({schemaVersion:1,date:old,transactionId:'fixture-past-crash',state:'prepared',writes:[{path:'state/past.json',value:{recovered:true}}]}));
+  await loadSchedule(root,DATE);
+  assert.deepEqual(await readJsonStrict(join(root,'state/past.json')),{recovered:true});
+  assert.equal((await readdir(join(directory,'settled'))).length,1);
+  await writeFile(path,'{damaged past journal');
+  await assert.rejects(loadSchedule(root,DATE),{code:'storage_recovery_failed'});
+  assert.equal(await readFile(path,'utf8'),'{damaged past journal');
+}));
+
+test("past-journal archival refuses an archive junction outside the store", async () => fixture(async root => {
+  const old='2099-01-01';await saveSchedule(root,old,{date:old,mode:'todo',blocks:[]});
+  const path=join(root,'.transactions',old+'.journal.json');const original=await readFile(path,'utf8');
+  const outside=await mkdtemp(join(tmpdir(),'daybridge-archive-boundary-'));
+  try {
+    await symlink(outside,join(root,'.transactions','settled'),process.platform==='win32'?'junction':'dir');
+    await assert.rejects(loadSchedule(root,DATE),{code:'invalid_journal'});
+    assert.equal(await readFile(path,'utf8'),original);
+    assert.deepEqual(await readdir(outside),[]);
+  } finally {await rm(join(root,'.transactions','settled'),{recursive:true,force:true});await rm(outside,{recursive:true,force:true});}
 }));

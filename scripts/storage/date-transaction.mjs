@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readdir, realpath, stat, unlink } from "node:fs/promises";
+import { mkdir, open, readdir, realpath, rename, stat, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { atomicWriteJson, delay, readJsonStrict, StoreError, writeJsonDirect } from "./json-store.mjs";
 import { transactionContext } from "./transaction-context.mjs";
@@ -134,7 +134,7 @@ async function applyJournal(dataDir, journal, journalPath, onCommitStep) {
   await writeJsonDirect(journalPath, { ...journal, state: "settled", settledAt: new Date().toISOString() });
 }
 
-async function recoverPrepared(dataDir, directory) {
+async function recoverPrepared(dataDir, directory, currentDate) {
   const cache = settledJournals.get(dataDir) || new Map();
   settledJournals.set(dataDir, cache);
   const names = (await readdir(directory)).sort();
@@ -143,13 +143,14 @@ async function recoverPrepared(dataDir, directory) {
     const match = name.match(/^(\d{4}-\d{2}-\d{2}|global)\.journal\.json$/);
     if (!match) return null;
     const path = join(directory, name);
+    const historical = currentDate !== "global" && match[1] !== "global" && match[1] < currentDate;
     try {
       const identity = await journalIdentity(path);
-      if (cache.get(name) === identity) return null;
+      if (!historical && cache.get(name) === identity) return null;
       const journal = validateJournal(await readJsonStrict(path), match[1], dataDir);
       if (journal.state === "settled") cache.set(name, identity);
       else cache.delete(name);
-      return { journal, path, name };
+      return { journal, path, name, historical };
     }
     catch (error) { throw new StoreError("storage_recovery_failed", "Storage recovery stopped on a damaged journal; the original journal was preserved.", error); }
   }));
@@ -157,6 +158,21 @@ async function recoverPrepared(dataDir, directory) {
     if (item?.journal.state === "prepared") {
       await applyJournal(dataDir, item.journal, item.path);
       cache.set(item.name, await journalIdentity(item.path));
+    }
+  }
+  // Settled past-day journals are receipts, not recovery work. Keep their exact
+  // bytes outside the active scan so each click need not stat a growing history.
+  // All prepared journals above must recover successfully before moving any.
+  const historical = journals.filter(item => item?.historical);
+  if (historical.length) {
+    const archive = join(directory, "settled");
+    await assertPhysicalBoundary(dataDir, archive, false);
+    await mkdir(archive, { recursive: true });
+    await assertPhysicalBoundary(dataDir, archive, false);
+    for (const item of historical) {
+      await assertPhysicalBoundary(dataDir, item.path, false);
+      await rename(item.path, join(archive, `${item.journal.date}.${randomUUID()}.journal.json`));
+      cache.delete(item.name);
     }
   }
 }
@@ -176,7 +192,7 @@ export async function withDateTransaction({ dataDir, date, onCommitStep }, fn) {
     let releaseDate;
     try {
       releaseDate = await acquire(join(directory, `${date}.lock`), date);
-      await recoverPrepared(root, directory);
+      await recoverPrepared(root, directory, date);
       const context = { dataDir: root, date, writes: new Map() };
       const packet = await transactionContext.run(context, async () => {
         const snapshot = {
