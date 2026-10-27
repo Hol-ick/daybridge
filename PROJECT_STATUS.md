@@ -4,6 +4,14 @@
 - Last updated: 2026-10-27 KST
 - Repository: https://github.com/Hol-ick/daybridge
 
+## Memory footprint reduction — 2026-10-27
+
+The operating app is now **0.2.206**, source `afc88fe880167eb2e3c859f85903916d86e7b773`, bridge `0.2.206+e510c854b2e6`. Archive and dashboard WebViews are created on demand and destroyed after close; the memo's existing durable-save acknowledgement remains the release gate. Only configured startup windows count toward updater readiness. Calendar/OAuth load the same pinned SDK's Calendar entry instead of the entire service registry.
+
+For the installed canonical app and all owned descendants in widget-only idle state, the final five-sample medians improved from **507.0 → 316.3MiB private commit (37.6%)** and **874.0 → 588.8MiB summed working set (32.6%)**; WebView2 processes fell from 8 to 6. Summed working set can double count shared pages; private commit is not physical RAM alone. These short samples do not establish a long-duration peak or prove absence of leaks.
+
+Signed payload checks 10/10, Rust 66/66, focused JS 29/29 and package/session/window contracts 12/12 passed. The final release passed a hidden real native WebView creation/reuse/destruction fixture for three cycles (six windows). All 289 original runtime files, five task blocks, memo state/archive, protected files and six browser preference entries were preserved. Native startup mounts only overlay, registers Ctrl+D and reports the widget visible/on-screen without new native errors. Supported capture inventory still omits the operating native window, so actual operating UI key/click and pixel verification are not claimed. No reboot/logoff, push, paid Actions or public release was performed. See [memory worklog](worklogs/2026-10-27_memory-footprint.md). Older operating-version claims below describe earlier checkpoints.
+
 ## Schedule latency repair — 2026-10-27
 
 The operating app is now **0.2.205**, built from `e6cd5bb`, with verified update signature, extracted installer payload, canonical app/owned bundled bridge and selected data/profile/Run context. The final bridge identity is `0.2.205+a88021c02061`. No Windows reboot/logoff, public release, paid Actions or push was performed.
