@@ -81,6 +81,7 @@ export default function ScheduleSurface() {
   const [privateMode, setPrivateMode] = useState(initialPrivateMode);
   const [notice, setNotice] = useState("");
   const pendingReports = useRef(new Set());
+  const blockReportQueue = useRef(Promise.resolve());
   const [pendingReportIds, setPendingReportIds] = useState(/** @type {string[]} */ ([]));
   const [refreshingWidget, setRefreshingWidget] = useState(false);
   const [dailyDefaultsDraft, setDailyDefaultsDraft] = useState(/** @type {import("./schedule/types").Routine[]} */ ([]));
@@ -312,11 +313,15 @@ export default function ScheduleSurface() {
     pendingReports.current.add(blockId);
     setPendingReportIds([...pendingReports.current]);
     try {
-      const result = await readJson(await fetchBridge(`${BRIDGE_URL}/api/schedule/block-report`, {
+      const sending = blockReportQueue.current.catch(() => {}).then(async () => readJson(await fetchBridge(`${BRIDGE_URL}/api/schedule/block-report`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ activityDate, blockId, status, note: status === "completed" ? "집중 블록 완료" : "집중 블록을 다음으로 미룸" }),
-      }));
+      })));
+      // The bridge commits one mutation at a time. Start each request's network
+      // deadline when it is sent, rather than while earlier clicks are saving.
+      blockReportQueue.current = sending.then(() => {}, () => {});
+      const result = await sending;
       setSchedule(result.schedule);
       setNowFocus(result.nowFocus);
       const autoStartedTitle = typeof result?.autoStarted?.title === "string" ? result.autoStarted.title : "";

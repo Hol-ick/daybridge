@@ -13,7 +13,7 @@ function inside(root, path) {
   return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
 }
 
-export async function startFixtureBridge({ initialFiles = {} } = {}) {
+export async function startFixtureBridge({ initialFiles = {}, nodeArgs = [] } = {}) {
   const root = await mkdtemp(join(tmpdir(), "daybridge-fixture-"));
   const dataDir = join(root, "data");
   const appDataDir = join(root, "appdata");
@@ -52,7 +52,7 @@ export async function startFixtureBridge({ initialFiles = {} } = {}) {
     const env = { ...process.env, LOCALAPPDATA: appDataDir, DAYBRIDGE_DATA_DIR: dataDir, DAYBRIDGE_BRIDGE_PORT: "0" };
     delete env.MARU_ENV_PROFILE;
     async function launch() {
-    child = spawn(process.execPath, [join(projectRoot, "scripts/local-bridge.mjs")], {
+    child = spawn(process.execPath, [...nodeArgs, join(projectRoot, "scripts/local-bridge.mjs")], {
       cwd: projectRoot, env, stdio: ["ignore", "pipe", "pipe"],
     });
     baseUrl = await new Promise((resolveReady, reject) => {

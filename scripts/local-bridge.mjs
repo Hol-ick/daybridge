@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { createRuntimeIdentity, readRuntimeConfiguration, runtimeHealth } from "./bridge/runtime-info.mjs";
 import { requestTiming } from "./bridge/request-timing.mjs";
+import { interactivePriority } from "./bridge/interactive-priority.mjs";
 import { maintenanceWorker } from "./bridge/maintenance-worker.mjs";
 import { pendingReads } from "./bridge/pending-reads.mjs";
 import { bootstrapContext } from "./bridge/bootstrap-context.mjs";
@@ -391,12 +392,12 @@ async function handleManualQuest(body) {
   if (!schedule) return { status: 500, body: { error: "The task was saved but its schedule could not be rebuilt." } };
   return { status: 201, body: { ...responseBody(board, mirrored ? "connected" : "local", mirrored), quest, schedule, nowFocus: nowFocus(schedule) } };
 }
-async function handleBoard(url) {
+async function handleBoard(url, config) {
   const requestedDate = safeDate(url.searchParams.get("date")) || new Date().toISOString().slice(0, 10);
   const inbox = await readScheduleInbox(requestedDate);
   const board = mergeInboxIntoBoard(await readJson(boardPath(requestedDate)), inbox);
   if (!board) return { status: 404, body: { error: "No quest board exists for this date." } };
-  const config = await loadConfig(); const connected = typeof config.handoffSinkDir === "string" && config.handoffSinkDir.trim().length > 0;
+  const connected = typeof config.handoffSinkDir === "string" && config.handoffSinkDir.trim().length > 0;
   return { status: 200, body: responseBody(board, connected ? "connected" : "local") };
 }
 
@@ -846,7 +847,7 @@ async function handleCalendarCallback(url, response) {
   if (result.state === "connected") { sendHtml(response, 200, "<strong>Google Calendar가 연결되었어요</strong><p>Daybridge는 일정 제목이나 참석자를 읽지 않고, 바쁜 시간만 시간표에 반영합니다. 이 창은 닫아도 됩니다.</p><script>setTimeout(()=>window.close(),1200)</script>"); return; }
   sendHtml(response, 400, "<strong>연결을 완료하지 못했어요</strong><p>OAuth 설정과 권한을 확인한 뒤 Daybridge에서 다시 시도해 주세요.</p>");
 }
-async function dispatch(request, response, url, origin, body) {
+async function dispatch(request, response, url, origin, body, boardConfig) {
     if (PACKAGE_VALIDATION && (url.pathname === "/api/storage-location" && request.method === "PUT"
       || url.pathname === "/api/calendar/connect" || url.pathname === "/api/calendar/oauth/callback")) {
       send(response, 409, {code: "package_validation_restricted", error: "This operation is disabled during package validation."}, origin); return;
@@ -857,7 +858,7 @@ async function dispatch(request, response, url, origin, body) {
     if (request.method === "POST" && url.pathname === "/api/calendar/connect") { const result = await handleCalendarConnect(); send(response, result.status, result.body, origin); return; }
     if (request.method === "POST" && url.pathname === "/api/calendar/codex-busy") { const result = await handleCodexCalendarBusy(body); send(response, result.status, result.body, origin); return; }
     if (request.method === "POST" && url.pathname === "/api/runtime-events") { const result = await handleRuntimeEvent(body); send(response, result.status, result.body, origin); return; }
-    if (request.method === "GET" && url.pathname === "/api/board") { const result = await handleBoard(url); send(response, result.status, result.body, origin); return; }
+    if (request.method === "GET" && url.pathname === "/api/board") { const result = await handleBoard(url, boardConfig); send(response, result.status, result.body, origin); return; }
     if (request.method === "POST" && url.pathname === "/api/report") { const result = await handleReport(body); send(response, result.status, result.body, origin); return; }
     if (request.method === "POST" && url.pathname === "/api/quests/manual") { const result = await handleManualQuest(body); send(response, result.status, result.body, origin); return; }
     if (request.method === "GET" && url.pathname === "/api/schedule") { const result = await handleSchedule(url); send(response, result.status, result.body, origin); return; }
@@ -876,6 +877,7 @@ async function dispatch(request, response, url, origin, body) {
     send(response, 404, { error: "Not found." }, origin);
 }
 const { applyMutation } = await import("./bridge/mutation-service.mjs");
+const foreground = interactivePriority();
 const server = createServer(async (request, response) => {
   const origin = request.headers.origin;
   const policy = validateRequest({ method: request.method, host: request.headers.host, origin, contentType: request.headers["content-type"], port: server.address().port });
@@ -884,11 +886,16 @@ const server = createServer(async (request, response) => {
   if (request.method === "OPTIONS") { send(response, 204, {}, origin); return; }
   let url;
   let timing;
+  let releaseInteractive;
   try {
     try { url = new URL(request.url, "http://127.0.0.1:" + server.address().port); }
     catch { throw new RequestError(400, "invalid_url", "Request URL is invalid."); }
     timing = requestTiming({ method: request.method, path: url.pathname, log: logRuntimeEvent });
+    if (!["/api/health", "/api/storage-location", "/api/runtime-events", "/api/calendar/status", "/api/calendar/connect", "/api/calendar/oauth/callback"].includes(url.pathname)) releaseInteractive = foreground.enter();
     const body = ["POST", "PUT"].includes(request.method) ? await readRequestBody(request) : undefined;
+    // Connection metadata can wait on a remote profile. Never discover it while
+    // holding the local state gate needed by a user's status click.
+    const boardConfig = request.method === "GET" && url.pathname === "/api/board" ? await loadConfig() : null;
     const buffered = { status: null, headers: null, payload: null };
     const pendingResponse = {
       writeHead(status, headers) { buffered.status = status; buffered.headers = headers; },
@@ -896,7 +903,7 @@ const server = createServer(async (request, response) => {
     };
     const operation = async () => {
       timing.entered();
-      await dispatch(request, pendingResponse, url, origin, body);
+      await dispatch(request, pendingResponse, url, origin, body, boardConfig);
       timing.handled();
       if (buffered.status >= 400) {
         const error = new Error("API operation rejected.");
@@ -963,6 +970,7 @@ const server = createServer(async (request, response) => {
     if (!(error instanceof RequestError)) logRuntimeEvent("http_error", { error: error?.stack || error?.message || String(error), message: `${request.method} ${url?.pathname || "invalid URL"}` });
     send(response, error instanceof RequestError || error instanceof StoreError ? error.status : 500, { error: error instanceof Error ? sanitizeText(error.message, 160) : "Unexpected bridge error.", ...(error instanceof RequestError || error instanceof StoreError ? { code: error.code } : {}) }, origin);
   } finally {
+    releaseInteractive?.();
     timing?.finish({ status: response.statusCode, disconnected: response.destroyed && !response.writableFinished });
   }
 });
@@ -981,11 +989,12 @@ async function deliverPendingHandoffs() {
   const deliveryDataDir = DATA_DIR;
   let deliverySink = null;
   try {
+    await foreground.wait();
     const config = (await readRuntimeConfiguration({ dataDir: deliveryDataDir, profilePath: PROFILE_PATH })).config;
     deliverySink = config.handoffSinkDir;
     if (PACKAGE_VALIDATION && deliverySink) throw new Error("Package validation cannot deliver to an external handoff sink.");
-    const delivery = await flushHandoffOutbox({ dataDir: deliveryDataDir, sinkDir: deliverySink });
-    await repairActivityProjections(deliveryDataDir).catch(error => logRuntimeEvent("activity_projection_pending", { error: error.code || "projection_failed" }));
+    const delivery = await flushHandoffOutbox({ dataDir: deliveryDataDir, sinkDir: deliverySink, beforeStore: foreground.wait });
+    await repairActivityProjections(deliveryDataDir, { beforeStore: foreground.wait }).catch(error => logRuntimeEvent("activity_projection_pending", { error: error.code || "projection_failed" }));
     const result = { ...delivery, state: !config.handoffSinkDir ? "unconfigured" : delivery.pending ? "pending" : "sent" };
     const verifiedAt = delivery.sent > 0 ? now() : lastDelivery?.dataDir === deliveryDataDir && lastDelivery?.sinkDir === deliverySink && !delivery.failed ? lastDelivery.verifiedAt : null;
     lastDelivery = { ...result, dataDir: deliveryDataDir, sinkDir: deliverySink, checkedAt: now(), verifiedAt };

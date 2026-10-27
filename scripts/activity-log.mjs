@@ -132,10 +132,11 @@ export async function readActivityLog(dataDir, activityDate, { limit = 200 } = {
   return await runStoreOperation(dataDir, assertDate(activityDate), async () => (await readAll(dataDir, activityDate)).slice(-Math.max(1, Math.min(500, Number(limit) || 200))));
 }
 
-export async function projectActivityLog(dataDir, activityDate, { onSnapshot } = {}) {
+export async function projectActivityLog(dataDir, activityDate, { onSnapshot, beforeStore = async () => {} } = {}) {
   // JSON is the committed authority; text exports are repairable projections.
   // Keep legacy NDJSON untouched so migration never destroys its evidence.
   return await withStoreLease({ dataDir, date: assertDate(activityDate), kind: "activity-projection" }, async () => {
+    await beforeStore();
     const snapshot = await runStoreOperation(dataDir, activityDate, async () => {
       const records = await readAll(dataDir, activityDate);
       const committed = await readJsonStrict(join(dataDir, "activity", `${activityDate}.json`));
@@ -144,6 +145,7 @@ export async function projectActivityLog(dataDir, activityDate, { onSnapshot } =
     await onSnapshot?.();
     await atomicWrite(join(dataDir, "activity", `${activityDate}.committed.ndjson`), snapshot.records.map(r => JSON.stringify(r)).join("\n") + (snapshot.records.length ? "\n" : ""));
     await atomicWrite(activityMarkdownPath(dataDir, activityDate), renderMarkdown(activityDate, snapshot.records));
+    await beforeStore();
     return await runStoreOperation(dataDir, activityDate, async () => {
       const path = join(dataDir, "activity", `${activityDate}.json`);
       const committed = await readJsonStrict(path);
@@ -154,7 +156,7 @@ export async function projectActivityLog(dataDir, activityDate, { onSnapshot } =
   });
 }
 
-export async function repairActivityProjections(dataDir, { limit = 20 } = {}) {
+export async function repairActivityProjections(dataDir, { limit = 20, beforeStore = async () => {} } = {}) {
   let names;
   try { names = await readdir(join(dataDir, "activity")); }
   catch (error) { if (error.code === "ENOENT") return { repaired: 0, failed: 0 }; throw error; }
@@ -163,9 +165,10 @@ export async function repairActivityProjections(dataDir, { limit = 20 } = {}) {
   for (const name of names.filter(n => /^\d{4}-\d{2}-\d{2}\.json$/.test(n)).sort()) {
     if (repaired + failed >= limit) break;
     try {
+      await beforeStore();
       const record = await readJsonStrict(join(dataDir, "activity", name));
       if (!record?.projectionPending) continue;
-      await projectActivityLog(dataDir, name.slice(0, 10));
+      await projectActivityLog(dataDir, name.slice(0, 10), { beforeStore });
       repaired++;
     } catch { failed++; }
   }

@@ -27,7 +27,7 @@ export async function enqueueHandoff({ dataDir, event }) {
   });
 }
 
-export async function flushHandoffOutbox({ dataDir, sinkDir, limit = 20, onDelivered }) {
+export async function flushHandoffOutbox({ dataDir, sinkDir, limit = 20, onDelivered, beforeStore = async () => {} }) {
   if (transactionContext.getStore()) throw new StoreError("outbox_before_commit", "Deliver handoffs only after the local transaction commits.");
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new TypeError("Outbox limit must be 1–100.");
   const target = typeof sinkDir === "string" && sinkDir.trim() ? resolve(sinkDir) : null;
@@ -54,6 +54,7 @@ export async function flushHandoffOutbox({ dataDir, sinkDir, limit = 20, onDeliv
   // under the gate before any external write can observe a partial commit.
   // Leave filesystem workers available for interactive reads and commits.
   for (const name of names) {
+    await beforeStore();
     const path = join(directory, name);
     const record = validate(await readJsonStrict(path));
     if (name !== record.event.id + ".json") throw new StoreError("invalid_outbox", "Outbox filename and event ID disagree.");
@@ -61,27 +62,26 @@ export async function flushHandoffOutbox({ dataDir, sinkDir, limit = 20, onDeliv
   }
   if (!target || !candidates.length) return { sent: 0, pending: candidates.length, failed: 0 };
   let alreadySent = 0;
-  const records = await runStoreOperation(dataDir, "global", async () => {
-    const eligible = [];
-    for (const item of candidates.slice(0, limit)) {
-      const current = validate(await readJsonStrict(item.path));
-      if (JSON.stringify(current.event) !== JSON.stringify(item.record.event)) throw new StoreError("outbox_conflict", "Outbox event changed before delivery; preserve it.");
-      if (current.state === "pending") eligible.push({ ...item, record: current });
-      else alreadySent++;
-    }
-    return eligible;
-  });
-  // External I/O must not hold the local transaction gate. A stable event
-  // filename makes delivery retryable after a crash before acknowledgement.
   let sent = 0;
   let failed = 0;
-  if (target) for (const { path, record } of records.slice(0, limit)) {
+  for (const item of candidates.slice(0, limit)) {
+    await beforeStore();
+    const record = await runStoreOperation(dataDir, "global", async () => {
+      const current = validate(await readJsonStrict(item.path));
+      if (JSON.stringify(current.event) !== JSON.stringify(item.record.event)) throw new StoreError("outbox_conflict", "Outbox event changed before delivery; preserve it.");
+      return current.state === "pending" ? current : null;
+    });
+    if (!record) { alreadySent++; continue; }
+    const { path } = item;
+    // External I/O must not hold the local transaction gate. A stable event
+    // filename makes delivery retryable after a crash before acknowledgement.
     try {
       const destination = join(target, record.event.activityDate, record.event.id + ".json");
       const existing = await readJsonStrict(destination);
       if (existing && JSON.stringify(existing) !== JSON.stringify(record.event)) throw new StoreError("handoff_conflict", "Destination event has different content; it was preserved.");
       await atomicWriteJson(destination, record.event);
       await onDelivered?.(record.event);
+      await beforeStore();
       await runStoreOperation(dataDir, record.event.activityDate, async () => {
         const current = validate(await readJsonStrict(path));
         if (JSON.stringify(current.event) !== JSON.stringify(record.event)) throw new StoreError("outbox_conflict", "Outbox event changed during delivery; preserve it.");
