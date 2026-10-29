@@ -60,6 +60,14 @@ mod native {
             let mut last_error:Option<String>=None;
             loop {
                 if marker.exists(){return;}
+                match registered_owner(&executable) {
+                    Ok(true)=>{},
+                    Ok(false)=>{let _=super::super::append_runtime_event(&app,"process_watchdog_monitor_stopped",&serde_json::json!({"reason":"startup_owner_changed"}).to_string());return;}
+                    Err(error)=>{
+                        if last_error.as_ref()!=Some(&error){let _=super::super::append_runtime_event(&app,"process_watchdog_probe_error",&serde_json::json!({"error":error}).to_string());}
+                        last_error=Some(error);std::thread::sleep(Duration::from_secs(3));continue;
+                    }
+                }
                 if let Some(peer)=witness.as_ref() {
                     if let Some(code)=peer.exit_code() {
                         let _=super::super::append_runtime_event(&app,"supervisor_process_exited",&serde_json::json!({"pid":peer.pid,"exitCode":code,"unexpected":!marker.exists()}).to_string());
