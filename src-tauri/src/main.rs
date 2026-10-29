@@ -12,6 +12,8 @@ mod memo_hotkey;
 mod memo_archive;
 mod secondary_windows;
 mod process_supervisor;
+mod desktop_launch;
+mod process_lifecycle;
 mod startup_identity;
 mod overlay_recovery;
 mod automatic_update;
@@ -69,13 +71,7 @@ fn app_data_file(app: &tauri::AppHandle, file_name: &str) -> Result<PathBuf, Str
 
 #[cfg(windows)]
 fn start_process_keep_alive(app: &tauri::AppHandle) -> Result<(), String> {
-    let executable = std::env::current_exe().map_err(|_| "supervisor_executable_missing")?;
-    let mut command = Command::new(executable);
-    command.arg("--process-supervisor").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    use std::os::windows::process::CommandExt;
-    command.creation_flags(0x08000000);
-    let child = command.spawn().map_err(|_| "supervisor_start_failed")?;
-    append_runtime_event(app, "process_watchdog_spawned", &json!({"pid":child.id(),"intervalSeconds":3,"implementation":"native"}).to_string())
+    process_supervisor::start_monitor(app.clone())
 }
 
 #[cfg(not(windows))]
@@ -988,6 +984,7 @@ fn exit_app(app: tauri::AppHandle, reason: Option<String>) {
 
 fn main() {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if let Some(result)=desktop_launch::run_check_if_requested(&args){if let Err(error)=&result{eprintln!("{error}");}std::process::exit(if result.is_ok(){0}else{2});}
     if let Some(result)=process_supervisor::run_if_requested(&args){std::process::exit(if result.is_ok(){0}else{2});}
     if let Some(result)=secondary_windows::run_check_if_requested(&args){std::process::exit(if result.is_ok(){0}else{2});}
     if let Some(result)=update_install::run_if_requested(&args){std::process::exit(if result.is_ok(){0}else{2});}
@@ -1017,6 +1014,27 @@ fn main() {
         eprintln!("Daybridge 설치본을 확인할 수 없습니다. 설치된 Daybridge를 복구해 주세요.");
         std::process::exit(2);
     }
+    // Start-menu, installer and terminal launches all go through Explorer once.
+    // The persistent UI and its guardian must never inherit a launcher's job.
+    if role == startup_identity::LaunchRole::Installed && args.is_empty() {
+        let executable = std::env::current_exe().expect("Daybridge executable path");
+        let mut last_error=String::new();
+        process_lifecycle::bootstrap_event("desktop_launch_requested",json!({"version":env!("CARGO_PKG_VERSION")}));
+        for attempt in 0..15 {
+            match desktop_launch::launch(&executable,"--desktop-ui") {
+                Ok(())=>{process_lifecycle::bootstrap_event("desktop_launch_dispatched",json!({"attempt":attempt+1}));return;}
+                Err(error)=>last_error=error,
+            }
+            thread::sleep(Duration::from_secs(2));
+        }
+        process_lifecycle::bootstrap_event("desktop_launch_failed",json!({"error":last_error,"attempts":15}));
+        eprintln!("Daybridge 독립 실행 실패: {last_error}");
+        std::process::exit(2);
+    }
+    if role == startup_identity::LaunchRole::Installed && args != [std::ffi::OsString::from("--desktop-ui")] {
+        eprintln!("Daybridge 실행 인자를 확인해 주세요.");
+        std::process::exit(2);
+    }
     let _instance = match startup_identity::acquire_instance() {
         Ok(Some(guard)) => guard,
         Ok(None) => return,
@@ -1030,10 +1048,11 @@ fn main() {
         .setup(move |app| {
             app.manage(memo_hotkey::MemoHotkey::start(app.handle().clone()));
             clear_explicit_exit_marker(app.handle());
+            let process = app.path().app_data_dir().map_err(|e|e.to_string()).and_then(|directory|process_lifecycle::publish(&directory,"ui"));
             let _ = append_runtime_event(
                 app.handle(),
                 "app_started",
-                &json!({ "debug": cfg!(debug_assertions), "revision": env!("DAYBRIDGE_BUILD_REVISION"), "version":env!("CARGO_PKG_VERSION"), "startupOwner": installed_launch }).to_string(),
+                &json!({ "debug": cfg!(debug_assertions), "revision": env!("DAYBRIDGE_BUILD_REVISION"), "version":env!("CARGO_PKG_VERSION"), "startupOwner": installed_launch, "process":process.as_ref().ok(), "processIdentityError":process.as_ref().err() }).to_string(),
             );
             // Only the packaged application registers itself. Development
             // builds depend on the local Vite server and must not become a
@@ -1233,6 +1252,7 @@ fn main() {
         .expect("failed to build Daybridge")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                let _=append_runtime_event(app,"app_event_loop_exited",&json!({"pid":std::process::id(),"explicitExit":app_data_file(app,EXPLICIT_EXIT_MARKER_FILE).is_ok_and(|p|p.exists())}).to_string());
                 app.state::<memo_hotkey::MemoHotkey>().stop();
             }
         });

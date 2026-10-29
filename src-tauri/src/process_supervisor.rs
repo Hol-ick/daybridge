@@ -47,7 +47,40 @@ mod native {
         let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
         let record=serde_json::json!({"schemaVersion":1,"occurredAtUnixMs":now,"event":name,"source":"keep_alive","details":details});
         if let Some(parent)=path.parent(){let _=std::fs::create_dir_all(parent);}
-        if let Ok(mut file)=std::fs::OpenOptions::new().create(true).append(true).open(path) {let _=writeln!(file,"{record}");}
+        if let Ok(mut file)=std::fs::OpenOptions::new().create(true).append(true).open(path) {let _=writeln!(file,"{record}");let _=file.sync_data();}
+    }
+    pub fn start_monitor(app:tauri::AppHandle)->Result<(),String> {
+        use tauri::Manager;
+        let executable=std::env::current_exe().map_err(|_|"supervisor_executable_missing")?;
+        let directory=app.path().app_data_dir().map_err(|_|"supervisor_data_missing")?;
+        std::thread::spawn(move || {
+            let marker=directory.join(super::super::EXPLICIT_EXIT_MARKER_FILE);
+            let mut witness:Option<super::super::process_lifecycle::Witness>=None;
+            let mut last_launch:Option<std::time::Instant>=None;
+            let mut last_error:Option<String>=None;
+            loop {
+                if marker.exists(){return;}
+                if let Some(peer)=witness.as_ref() {
+                    if let Some(code)=peer.exit_code() {
+                        let _=super::super::append_runtime_event(&app,"supervisor_process_exited",&serde_json::json!({"pid":peer.pid,"exitCode":code,"unexpected":!marker.exists()}).to_string());
+                        witness=None;
+                    }
+                }
+                match application_running(w!("Local\\DaybridgeWidgetKeepAlive")) {
+                    Ok(true)=>{last_error=None;if witness.is_none(){witness=super::super::process_lifecycle::Witness::open(&directory,"supervisor",&executable);}}
+                    Ok(false) if last_launch.map_or(true,|time|time.elapsed()>=Duration::from_secs(15))=>{
+                        if marker.exists(){return;}
+                        last_launch=Some(std::time::Instant::now());
+                        let result=super::super::desktop_launch::launch(&executable,"--process-supervisor");
+                        let _=super::super::append_runtime_event(&app,"process_watchdog_launch_requested",&serde_json::json!({"mechanism":"desktop_shell","success":result.is_ok(),"error":result.err()}).to_string());
+                    }
+                    Err(error) if last_error.as_ref()!=Some(&error)=>{let _=super::super::append_runtime_event(&app,"process_watchdog_probe_error",&serde_json::json!({"error":error}).to_string());last_error=Some(error);}
+                    _=>{}
+                }
+                std::thread::sleep(Duration::from_secs(3));
+            }
+        });
+        Ok(())
     }
     pub fn run() -> Result<(),String> {
         let exe=std::env::current_exe().map_err(|_|"supervisor_executable_missing")?;
@@ -59,10 +92,18 @@ mod native {
         let log=data.join("logs/keep-alive-events.ndjson");
         let mut policy=Policy::default();
         let mut probe_failed=false;
-        event(&log,"process_watchdog_started",serde_json::json!({"implementation":"native","intervalSeconds":3}));
+        let identity=super::super::process_lifecycle::publish(&data,"supervisor");
+        event(&log,"process_watchdog_started",serde_json::json!({"implementation":"desktop_shell","intervalSeconds":3,"process":identity.as_ref().ok(),"identityError":identity.as_ref().err()}));
+        let mut witness:Option<super::super::process_lifecycle::Witness>=None;
+        let mut heartbeat=std::time::Instant::now();
         loop {
+            if let Some(peer)=witness.as_ref() {
+                if let Some(code)=peer.exit_code(){event(&log,"app_process_exited",serde_json::json!({"pid":peer.pid,"exitCode":code,"unexpected":!marker.exists()}));witness=None;}
+            }
             let owner=registered_owner(&exe);
             let running=application_running(w!("Local\\DaybridgeWidgetApplication"));
+            if running==Ok(true)&&witness.is_none(){witness=super::super::process_lifecycle::Witness::open(&data,"ui",&exe);}
+            if heartbeat.elapsed()>=Duration::from_secs(60){event(&log,"process_watchdog_heartbeat",serde_json::json!({"pid":std::process::id(),"uiPid":witness.as_ref().map(|p|p.pid),"applicationRunning":running.as_ref().ok()}));heartbeat=std::time::Instant::now();}
             let failed=owner.is_err() || running.is_err();
             if failed && !probe_failed {event(&log,"process_watchdog_query_error",serde_json::json!({"error":"liveness_or_owner_probe_failed"}));}
             probe_failed=failed;
@@ -73,11 +114,10 @@ mod native {
                     // or ownership change cannot race the three-miss delay.
                     if marker.exists() || registered_owner(&exe)!=Ok(true) {continue;}
                     if application_running(w!("Local\\DaybridgeWidgetApplication"))!=Ok(false) {continue;}
-                    use std::{os::windows::process::CommandExt,process::{Command,Stdio}};
-                    event(&log,"process_relaunch_requested",serde_json::json!({"reason":"widget_process_missing","consecutiveMisses":3}));
-                    match Command::new(&exe).current_dir(exe.parent().ok_or("supervisor_directory_missing")?).creation_flags(0x08000000).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
-                        Ok(child)=>event(&log,"process_relaunch_started",serde_json::json!({"pid":child.id()})),
-                        Err(_)=>event(&log,"process_relaunch_error",serde_json::json!({"error":"spawn_failed"})),
+                    event(&log,"process_relaunch_requested",serde_json::json!({"reason":"widget_process_missing","consecutiveMisses":3,"mechanism":"desktop_shell"}));
+                    match super::super::desktop_launch::launch(&exe,"--desktop-ui") {
+                        Ok(())=>event(&log,"process_relaunch_started",serde_json::json!({"mechanism":"desktop_shell"})),
+                        Err(error)=>event(&log,"process_relaunch_error",serde_json::json!({"error":error})),
                     }
                 }
                 Action::Wait=>{}
@@ -101,6 +141,9 @@ mod native {
         }
     }
 }
+
+#[cfg(windows)]
+pub use native::start_monitor;
 
 pub fn run_if_requested(args:&[std::ffi::OsString])->Option<Result<(),String>> {
     if args.first().and_then(|s|s.to_str())!=Some("--process-supervisor"){return None;}
