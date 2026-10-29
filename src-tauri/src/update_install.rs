@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Command},
     time::{Duration, Instant},
 };
 type Result<T> = std::result::Result<T, String>;
@@ -26,6 +26,11 @@ fn text<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
 }
 fn path(v: &Value, k: &str) -> Result<PathBuf> {
     Ok(PathBuf::from(text(v, k)?))
+}
+fn desktop_update_arguments(plan:&Path)->Result<String> {
+    if !plan.is_absolute()||plan.file_name().and_then(|s|s.to_str())!=Some("plan.json"){return Err("invalid_plan_path".into());}
+    let text=plan.to_str().filter(|p|!p.contains(['"','\r','\n'])).ok_or("invalid_plan_path")?;
+    Ok(format!("--desktop-ui --update-plan \"{text}\""))
 }
 fn write(path: &Path, v: &Value) -> Result<()> {
     let temp = path.with_extension("tmp");
@@ -299,29 +304,29 @@ mod native {
         }
         Ok(list)
     }
-    fn launch(exe: &Path, plan: Option<&Path>) -> Result<Child> {
-        use std::os::windows::process::CommandExt;
-        let mut cmd = Command::new(exe);
-        cmd.current_dir(exe.parent().ok_or("invalid_installation")?)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(0x08000000);
-        cmd.env_remove("DAYBRIDGE_UPDATE_PLAN")
-            .env_remove("DAYBRIDGE_PACKAGE_VALIDATION")
-            .env_remove("DAYBRIDGE_BRIDGE_PORT");
-        if let Some(path) = plan {
-            cmd.env("DAYBRIDGE_UPDATE_PLAN", path);
-        }
-        cmd.spawn().map_err(|_| "app_launch_failed".into())
-    }
     pub struct NativeHost {
         parent: Process,
         old_bridges: Vec<Process>,
-        new_app: Option<Child>,
+        new_app: Option<Process>,
+        launched_after: Option<u64>,
         setup: Option<Child>,
         install: PathBuf,
         root: PathBuf,
+    }
+    fn receipt_process(install:&Path, role:&str, after:Option<u64>)->Result<Option<Process>> {
+        let roaming=PathBuf::from(std::env::var_os("APPDATA").ok_or("roaming_data_unavailable")?);
+        let receipt=roaming.join(format!("com.daybridge.widget/{role}-process.json"));
+        let value=match read_json(&receipt){Ok(v)=>v,Err(_) =>return Ok(None)};
+        let Some(pid)=value["pid"].as_u64().filter(|p|*p>0&&*p<=u32::MAX as u64) else{return Ok(None)};
+        let Some(created)=value["createdAt100ns"].as_u64() else{return Ok(None)};
+        if after.is_some_and(|start|created<start){return Ok(None);}
+        let process=match Process::open(pid as u32){Ok(p)=>p,Err(_)=>return Ok(None)};
+        if !process.running()||process.name()?!=install.join("daybridge.exe")||process.ticks()?!=(created+504911232000000000).to_string(){return Ok(None);}
+        Ok(Some(process))
+    }
+    fn stop_guardian(install:&Path)->Result<()> {
+        if let Some(process)=receipt_process(install,"supervisor",None)?{process.stop()?;}
+        Ok(())
     }
     impl Host for NativeHost {
         fn parent_running(&self) -> bool {
@@ -341,6 +346,9 @@ mod native {
             Ok(())
         }
         fn stop_old_bridge(&mut self) -> Result<()> {
+            // The guardian is now a separate desktop process and can still hold
+            // the executable after the UI exits normally for an update.
+            stop_guardian(&self.install)?;
             for process in &self.old_bridges {
                 process.stop()?;
             }
@@ -384,32 +392,28 @@ mod native {
                 .is_some_and(|p| p.try_wait().ok().flatten().is_none())
         }
         fn launch_and_verify(&mut self, plan_path: &Path, plan: &Value) -> Result<()> {
-            self.new_app = Some(launch(
-                &self.install.join("daybridge.exe"),
-                Some(plan_path),
-            )?);
-            let pid = self.new_app.as_ref().unwrap().id();
+            let arguments=desktop_update_arguments(plan_path)?;
+            self.launched_after=Some((std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(fail)?.as_nanos()/100) as u64+116444736000000000);
+            crate::desktop_launch::launch(&self.install.join("daybridge.exe"), &arguments)?;
             let deadline = Instant::now() + Duration::from_secs(90);
             while Instant::now() < deadline {
-                if self
-                    .new_app
-                    .as_mut()
-                    .unwrap()
-                    .try_wait()
-                    .map_err(fail)?
-                    .is_some()
-                {
+                if self.new_app.is_none(){self.new_app=receipt_process(&self.install,"ui",self.launched_after)?;}
+                if self.new_app.as_ref().is_some_and(|process|!process.running()) {
                     return Err("new_app_exited".into());
                 }
                 let ready = self.root.join("ready.json");
                 if ready.exists() {
                     let ack = read_json(&ready)?;
-                    if ack["pid"].as_u64() != Some(pid as u64)
+                    let pid=ack["pid"].as_u64().filter(|p|*p>0&&*p<=u32::MAX as u64).ok_or("readiness_identity_changed")? as u32;
+                    let process=Process::open(pid)?;
+                    if process.name()?!=self.install.join("daybridge.exe") || !process.running()
+                        || process.ticks()?.parse::<u64>().map_err(fail)? < self.launched_after.unwrap()+504911232000000000
                         || ack["version"] != plan["version"]
                         || ack["token"] != plan["token"]
                     {
                         return Err("readiness_identity_changed".into());
                     }
+                    self.new_app=Some(process);
                     if owned_bridges(pid, &self.install)?.len() != 1
                         || !crate::bridge_health::bridge_is_reachable_at(
                             ([127, 0, 0, 1], 39393).into(),
@@ -438,12 +442,12 @@ mod native {
             }
             fs::write(path(plan, "marker")?, "update_rollback").map_err(fail)?;
             std::thread::sleep(Duration::from_secs(4));
-            if let Some(child) = self.new_app.as_mut() {
-                let bridges = owned_bridges(child.id(), &self.install)?;
-                if child.try_wait().map_err(fail)?.is_none() {
-                    child.kill().map_err(fail)?;
-                    child.wait().map_err(fail)?;
-                }
+            stop_guardian(&self.install)?;
+            if self.new_app.is_none()&&self.launched_after.is_some(){self.new_app=receipt_process(&self.install,"ui",self.launched_after)?;}
+            if let Some(child) = self.new_app.as_ref() {
+                let pid=unsafe{GetProcessId(child.handle)};
+                let bridges = owned_bridges(pid, &self.install)?;
+                child.stop()?;
                 for bridge in bridges {
                     bridge.stop()?;
                 }
@@ -451,8 +455,7 @@ mod native {
             Ok(())
         }
         fn restore_launch(&mut self, _: &Value) -> Result<()> {
-            launch(&self.install.join("daybridge.exe"), None)?;
-            Ok(())
+            crate::desktop_launch::launch(&self.install.join("daybridge.exe"), "")
         }
     }
     pub fn run(plan_path: &Path) -> Result<()> {
@@ -508,6 +511,7 @@ mod native {
             parent,
             old_bridges: bridges,
             new_app: None,
+            launched_after: None,
             setup: None,
             install,
             root: root.clone(),
@@ -546,6 +550,15 @@ pub fn run_if_requested(args: &[std::ffi::OsString]) -> Option<Result<()>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn desktop_update_handoff_preserves_spaced_unicode_paths_and_rejects_extra_arguments() {
+        let plan=std::env::temp_dir().join("daybridge update 한글").join("plan.json");
+        assert_eq!(desktop_update_arguments(&plan).unwrap(),format!("--desktop-ui --update-plan \"{}\"",plan.display()));
+        assert!(desktop_update_arguments(Path::new("plan.json")).is_err());
+        assert!(desktop_update_arguments(&plan.with_file_name("another.json")).is_err());
+        let injected=plan.parent().unwrap().join("bad\"argument").join("plan.json");
+        assert!(desktop_update_arguments(&injected).is_err());
+    }
     struct FakeHost {
         package_fails: bool,
         start_fails: bool,

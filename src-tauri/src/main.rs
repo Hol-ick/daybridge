@@ -22,7 +22,7 @@ mod update_install;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -1036,10 +1036,13 @@ fn main() {
         eprintln!("Daybridge 독립 실행 실패: {last_error}");
         std::process::exit(2);
     }
-    if role == startup_identity::LaunchRole::Installed && args != [std::ffi::OsString::from("--desktop-ui")] {
+    let desktop_ui=args == [std::ffi::OsString::from("--desktop-ui")];
+    let desktop_update=args.len()==3 && args[0]=="--desktop-ui" && args[1]=="--update-plan" && Path::new(&args[2]).is_absolute();
+    if role == startup_identity::LaunchRole::Installed && !desktop_ui && !desktop_update {
         eprintln!("Daybridge 실행 인자를 확인해 주세요.");
         std::process::exit(2);
     }
+    if desktop_update { std::env::set_var("DAYBRIDGE_UPDATE_PLAN", &args[2]); }
     let _instance = match startup_identity::acquire_instance() {
         Ok(Some(guard)) => guard,
         Ok(None) => return,
