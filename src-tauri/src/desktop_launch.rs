@@ -53,9 +53,10 @@ pub fn launch(executable: &Path, arguments: &str) -> Result<(), String> {
         let view = browser
             .QueryActiveShellView()
             .map_err(|e| step("view", e))?;
-        let background: IShellFolderViewDual = view
+        let background: windows::Win32::System::Com::IDispatch = view
             .GetItemObject(SVGIO_BACKGROUND)
             .map_err(|e| step("background", e))?;
+        let background: IShellFolderViewDual = background.cast().map_err(|e| step("folder_view",e))?;
         let dispatch: IShellDispatch2 = background
             .Application()
             .map_err(|e| step("application", e))?
