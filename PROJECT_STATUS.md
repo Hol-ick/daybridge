@@ -1,8 +1,16 @@
 # Daybridge Project Status
 
 - Status: active
-- Last updated: 2026-10-27 KST
+- Last updated: 2026-10-29 KST
 - Repository: https://github.com/Hol-ick/daybridge
+
+## Process recovery incident — 2026-10-29
+
+**Operating reliability verification is incomplete; the app is currently stopped.** The installed program is intact 0.2.213. Candidate 0.2.214 separates persistent UI/guardian launches, repairs either missing peer and pins the authoritative physical store across packaged-shell and Explorer contexts. A pre-fix owned UI-tree termination reproduced the disappearance of both processes without recovery. The historical external termination trigger remains unknown.
+
+Native 73/73 passed. Signed candidate verification and operating installation/recovery tests are tracked in the [recovery worklog](worklogs/2026-10-29_process-tree-recovery.md). The 0.2.213 installation attempt was rejected by readiness verification because it selected a historical AppData store; rollback did not replace its executable because the independent guardian still held it. Both peers subsequently stopped, and all 15 protected memo/settings/pointer files remain unchanged. Physical-path activation is prepared, not applied; no user data has been moved or restored from snapshots.
+
+Operating launch resumption was blocked by automatic approval review (`blocked by policy`). Explicit execution approval is pending. Final installation, repeated UI/guardian/launcher-job recovery tests, preservation verification and current physical UI confirmation remain required. No Windows reboot, additional scheduled task/service, push or public release. Earlier operating-version statements below are historical.
 
 ## Widget response and local storage — 2026-10-27
 
