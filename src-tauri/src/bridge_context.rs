@@ -15,7 +15,7 @@ fn same(left: &str, right: &Path) -> bool {
 
 impl Context {
     pub fn load(local: &Path, runtime: &Path) -> Result<Self, String> {
-        let pointer = local.join("Daybridge/storage-location.json");
+        let pointer = super::runtime_location::pointer_path(local);
         let data = match std::fs::read(&pointer) {
             Ok(bytes) => {
                 let text = String::from_utf8(bytes).map_err(|_| "bridge_pointer_invalid")?;
@@ -28,8 +28,7 @@ impl Context {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => local.join("Daybridge"),
             Err(_) => return Err("bridge_pointer_unreadable".into()),
         };
-        let profile = std::env::var_os("MARU_ENV_PROFILE").map(PathBuf::from)
-            .unwrap_or_else(|| local.join("MARU/environment.json"));
+        let profile = super::runtime_location::profile_path(local);
         if !profile.is_absolute() { return Err("bridge_profile_invalid".into()); }
         Ok(Self { data, pointer, profile, runtime: runtime.to_path_buf() })
     }

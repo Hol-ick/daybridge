@@ -213,10 +213,7 @@ fn handoff(
         .path()
         .app_local_data_dir()
         .map_err(|_| "data_unavailable")?;
-    let pointer = local
-        .parent()
-        .ok_or("data_unavailable")?
-        .join("Daybridge/storage-location.json");
+    let pointer = super::runtime_location::pointer_path(local.parent().ok_or("data_unavailable")?);
     let pointer_bytes = fs::read(&pointer).map_err(|_| "pointer_unavailable")?;
     let pointer_json: Value =
         serde_json::from_slice(&pointer_bytes).map_err(|_| "pointer_invalid")?;

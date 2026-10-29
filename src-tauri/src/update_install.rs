@@ -456,6 +456,7 @@ mod native {
         }
     }
     pub fn run(plan_path: &Path) -> Result<()> {
+        super::super::runtime_location::initialize()?;
         let root = plan_path.parent().ok_or("invalid_cache")?.to_path_buf();
         let plan = read_json(plan_path)?;
         let local =
@@ -478,7 +479,7 @@ mod native {
         no_link(&cache)?;
         no_link(&root)?;
         if path(&plan, "install")? != install
-            || path(&plan, "pointer")? != local.join("Daybridge/storage-location.json")
+            || path(&plan, "pointer")? != super::super::runtime_location::pointer_path(&local)
             || path(&plan, "memoState")? != local.join("com.daybridge.widget/memos/state.json")
             || path(&plan, "marker")? != roaming.join("com.daybridge.widget/explicit-exit.flag")
         {

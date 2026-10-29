@@ -14,6 +14,7 @@ mod secondary_windows;
 mod process_supervisor;
 mod desktop_launch;
 mod process_lifecycle;
+mod runtime_location;
 mod startup_identity;
 mod overlay_recovery;
 mod automatic_update;
@@ -1012,6 +1013,10 @@ fn main() {
     }
     if role == startup_identity::LaunchRole::Unavailable {
         eprintln!("Daybridge 설치본을 확인할 수 없습니다. 설치된 Daybridge를 복구해 주세요.");
+        std::process::exit(2);
+    }
+    if let Err(error)=runtime_location::initialize(){
+        process_lifecycle::bootstrap_event("runtime_location_failed",json!({"error":error}));
         std::process::exit(2);
     }
     // Start-menu, installer and terminal launches all go through Explorer once.
