@@ -4,6 +4,12 @@
 - Last updated: 2026-11-13 KST
 - Repository: https://github.com/Hol-ick/daybridge
 
+## Widget motion and padding — 2026-11-13
+
+Operating **0.2.214**, build `28ee44ce6ca44c424de58869999d61e829380377`, bridge `0.2.214+eb951a9d1e4e`, now uses a short translated/faded reveal rather than vertically scaling text. Cards, tools and summary align to consistent insets, the trash sits 10px inside the existing timer region with a 44px hit target, and empty lists no longer reserve an invisible card row. Viewport movement was incorrectly replayed as card movement; list-local offsets now restrict the 200ms reorder animation to actual order changes.
+
+Normal-motion optimistic clicks no longer reproduce the false card jump. Rendered desktop/narrow scrolling/empty reduced-motion cases, rapid toggle reversals, mouse reordering/cancellation, all five task states' trash drops, date rollover, typecheck, build, native region tests and signed payload/installation passed. All 861 runtime files, 27 completed history blocks, 17 protected files and 6 browser preferences matched before user interaction. The user accepted the general motion and spacing, then clarified that the trash visually covered the dragged card. The preview now stays above the trash through hover until release, without clipping at the list boundary; its border and instruction indicate discard readiness. Five-state mouse drops with the preview visible above trash and final signed operating replacement passed. The current native widget is visible; final layering acceptance is pending. See the [worklog](worklogs/2026-11-13_widget-motion-padding.md). Earlier build statements below are historical.
+
 ## Stable trash region for every task status — 2026-11-13
 
 Operating **0.2.214**, build `6980c4b1f07b1f2fd43a9db091446b7044e3bb2c`, bridge `0.2.214+eb951a9d1e4e`, replaces the existing bottom summary/timer region with the trash target during dragging. No extra row or height is added, and release/cancellation restores the timer. Planned/in-progress/completed/deferred/skipped tasks can all be discarded; closed tasks still cannot be reordered and external calendar availability remains read-only.
