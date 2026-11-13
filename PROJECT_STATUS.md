@@ -4,6 +4,12 @@
 - Last updated: 2026-11-13 KST
 - Repository: https://github.com/Hol-ick/daybridge
 
+## Stable trash region for every task status — 2026-11-13
+
+Operating **0.2.214**, build `6980c4b1f07b1f2fd43a9db091446b7044e3bb2c`, bridge `0.2.214+eb951a9d1e4e`, replaces the existing bottom summary/timer region with the trash target during dragging. No extra row or height is added, and release/cancellation restores the timer. Planned/in-progress/completed/deferred/skipped tasks can all be discarded; closed tasks still cannot be reordered and external calendar availability remains read-only.
+
+Real fixture mouse drags passed for all five states, including stable widget/card geometry and a trash rectangle equal to the original summary area. Backend regressions 29/29, native geometry tests 5/5, date rollover, optimistic interaction, typecheck, build, signed payload 10/10 and operating installation passed. Before the user's intended discard, all 861 runtime files, 27 completed history blocks, 17 protected files and six browser preferences matched. The user confirmed the current Windows widget's timer replacement, fixed size and successful discard. See the [worklog](worklogs/2026-11-13_timer-trash.md). Earlier build statements below are historical.
+
 ## Completed-card trash drag — 2026-11-13
 
 Operating **0.2.214** build `7f14dc2c43fab809d1efc305d9817815128d9299`, bridge `0.2.214+c1a21312739e`, allows completed cards to be dragged into the existing trash target. Both the UI drag gate and HTTP discard restriction were corrected after reproducing their failures. Completed-card reordering stays disabled; completion reports and discard receipts remain, and rebuild does not resurrect the removed card.
