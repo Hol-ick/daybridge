@@ -51,7 +51,7 @@ with sync_playwright() as p:
    page.mouse.move(x,y);page.mouse.down();page.mouse.move(x+10,y+10,steps=3)
    trash=page.get_by_test_id('now-focus-overlay-trash');expect(trash).to_be_visible();settled(page)
    same_box(surface.bounding_box(),before);same_box(card.bounding_box(),card_before)
-   same_box(trash.bounding_box(),summary_before)
+   same_box(trash.bounding_box(),{**summary_before,'x':summary_before['x']+10,'y':summary_before['y']+10,'width':summary_before['width']-20,'height':summary_before['height']-20})
    expect(page.get_by_test_id('now-focus-overlay-leave-time')).to_have_count(0)
    target=trash.bounding_box();page.mouse.move(target['x']+target['width']/2,target['y']+target['height']/2,steps=12)
    expect(trash).to_have_attribute('data-trash-active','true')

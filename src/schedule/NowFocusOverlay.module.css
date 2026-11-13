@@ -33,7 +33,7 @@
   box-shadow: 0 4px 14px rgb(0 0 0 / 14%);
   color: inherit;
   isolation: isolate;
-  transition: height .28s cubic-bezier(.22, 1, .36, 1), border-color .16s ease, box-shadow .16s ease, background-color .16s ease;
+  transition: height .18s cubic-bezier(.2, .8, .2, 1), border-color .16s ease, box-shadow .16s ease, background-color .16s ease;
   cursor: grab;
   touch-action: none;
 }
@@ -79,7 +79,7 @@
   width: 100%;
   min-height: 64px;
   box-sizing: border-box;
-  padding: 9px 9px 9px 10px;
+  padding: 10px;
 }
 
 .expandedPanel {
@@ -97,18 +97,18 @@
   overflow: hidden;
   opacity: 0;
   pointer-events: none;
-  transform: scaleY(0);
+  transform: translateY(6px);
   transform-origin: 50% 100%;
   visibility: hidden;
-  transition: opacity .16s ease, transform .28s cubic-bezier(.22, 1, .36, 1), visibility 0s linear .28s;
+  transition: opacity .12s ease, transform .18s cubic-bezier(.2, .8, .2, 1), visibility 0s linear .18s;
 }
 
 .surface.expanded .expandedPanel {
   opacity: 1;
   pointer-events: auto;
-  transform: scaleY(1);
+  transform: translateY(0);
   visibility: visible;
-  transition: opacity .16s ease, transform .28s cubic-bezier(.22, 1, .36, 1), visibility 0s linear 0s;
+  transition: opacity .12s ease, transform .18s cubic-bezier(.2, .8, .2, 1), visibility 0s linear 0s;
 }
 
 .expandedFooter {
@@ -144,7 +144,7 @@
   min-height: 0;
   gap: 6px;
   margin: 0;
-  padding: 0 2px 0 0;
+  padding: 0;
   overflow-y: hidden;
   list-style: none;
   scrollbar-color: color-mix(in srgb,var(--db-ink) 24%,transparent) transparent;
@@ -162,7 +162,7 @@
   min-width: 0;
   min-height: 57px;
   box-sizing: border-box;
-  padding: 7px 9px 8px;
+  padding: 8px 10px;
   border: 1px solid color-mix(in srgb,var(--db-ink) 9%,transparent);
   border-radius: 7px;
   background: color-mix(in srgb,var(--db-ink) 5%,transparent);
@@ -187,7 +187,7 @@
 .compactBlock.swapTarget { z-index: 2; }
 .compactBlock.swapTargetBefore { animation: overlay-swap-target-before .42s cubic-bezier(.22, 1, .36, 1); }
 .compactBlock.swapTargetAfter { animation: overlay-swap-target-after .42s cubic-bezier(.22, 1, .36, 1); }
-.dragPreview { position: absolute; z-index: 20; margin: 0; pointer-events: none; opacity: .97; border-color: rgb(127 255 194 / 92%); background: var(--db-raised); box-shadow: 0 16px 28px rgb(0 0 0 / 42%), 0 0 0 2px color-mix(in srgb,var(--db-accent) 22%,transparent); transform: rotate(1.5deg) scale(1.025); transform-origin: 18% 50%; transition: left .04s linear, top .04s linear, box-shadow .16s ease; }
+.dragPreview { position: absolute; z-index: 20; margin: 0; pointer-events: none; opacity: .97; border-color: rgb(127 255 194 / 92%); background: var(--db-raised); box-shadow: 0 16px 28px rgb(0 0 0 / 42%), 0 0 0 2px color-mix(in srgb,var(--db-accent) 22%,transparent); transform: rotate(1.5deg) scale(1.025); transform-origin: 18% 50%; transition: box-shadow .12s ease; }
 .dragPreviewHint { flex: 0 0 auto; color: var(--db-accent); font-size: 10px; font-weight: 600; letter-spacing: -.04em; white-space: nowrap; }
 .trashZone svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; }
 .compactBlockTop { display: flex; align-items: center; justify-content: space-between; min-width: 0; gap: 8px; }
@@ -202,7 +202,7 @@
 .compactBlock .compactBlockTitle { display: block; width: 100%; min-width: 0; max-width: 100%; overflow: hidden; color:var(--db-ink); font-family: "Noto Sans KR", "Malgun Gothic", "Segoe UI", sans-serif; font-size: 18px; font-weight: 600; letter-spacing: -.055em; line-height: 1.15; white-space: nowrap; }
 .busy .compactBlockTitle { color:var(--db-muted); }
 .compactEmpty { margin: 10px 0 0; padding: 18px 8px; border: 1px dashed color-mix(in srgb,var(--db-ink) 14%,transparent); border-radius: 8px; color:var(--db-muted); font-size: 12px; font-weight: 700; letter-spacing: -.03em; text-align: center; }
-.expandedFooter { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; min-height: 60px; margin-top: 6px; padding: 7px 0 9px; box-sizing: border-box; border-top: 1px solid color-mix(in srgb,var(--db-ink) 8%,transparent); }
+.expandedFooter { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; min-height: 60px; margin-top: 6px; padding: 8px 0; box-sizing: border-box; border-top: 1px solid color-mix(in srgb,var(--db-ink) 8%,transparent); }
 .manualTaskFooter { min-width: 0; }
 .manualTaskFooter:has([data-testid="manual-task-form"]) { grid-column: 1 / -1; }
 .manualTaskFooter:has([data-testid="manual-task-form"]) ~ .iconAction { display: none; }
@@ -442,5 +442,12 @@
   .settingsModal,.settingsModal *,.settingsModal *::before,.settingsModal *::after { animation:none!important; transition:none!important; }
 }
 
-.trashZone { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; gap:8px; box-sizing:border-box; border:1px dashed var(--db-danger); border-radius:8px; background:color-mix(in srgb,var(--db-danger) 8%,var(--db-surface)); color:var(--db-danger); font-size:12px; font-weight:600; transition:background-color .12s ease; }
+.trashZone { position:absolute; inset:10px; display:flex; align-items:center; justify-content:center; gap:8px; box-sizing:border-box; border:1px dashed var(--db-danger); border-radius:8px; background:color-mix(in srgb,var(--db-danger) 8%,var(--db-surface)); color:var(--db-danger); font-size:12px; font-weight:600; transition:background-color .12s ease; }
 .trashZone.trashActive { border-style:solid; background:color-mix(in srgb,var(--db-danger) 16%,var(--db-surface)); }
+
+.summary > button, .trashZone { animation:overlay-summary-in .12s ease-out; }
+@keyframes overlay-summary-in { from { opacity:0; } to { opacity:1; } }
+@media (prefers-reduced-motion:reduce) {
+  .expandedPanel { transform:none; }
+  .compactBlock, .dragPreview, .summary > button, .trashZone { animation:none; transition:none; }
+}

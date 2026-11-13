@@ -334,7 +334,7 @@ export default function NowFocusOverlay({ schedule, nowFocus, onReportBlock, pen
   const collapsePendingRef = useRef(false);
   const settingsWasOpenRef = useRef(false);
   const swapTimerRef = useRef(/** @type {number | null} */ (null));
-  const flipRectsRef = useRef(/** @type {Map<string, DOMRect>} */ (new Map()));
+  const flipRectsRef = useRef(/** @type {Map<string, {left: number, top: number}>} */ (new Map()));
   const flipAnimationsRef = useRef(/** @type {Set<Animation>} */ (new Set()));
   const flipReadyRef = useRef(false);
   const [draggingBlockId, setDraggingBlockId] = useState("");
@@ -384,11 +384,11 @@ export default function NowFocusOverlay({ schedule, nowFocus, onReportBlock, pen
 
   useLayoutEffect(() => {
     const nextRects = new Map();
-    const nodes = document.querySelectorAll('[data-testid^="now-focus-overlay-block-"]');
+    const nodes = /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-testid^="now-focus-overlay-block-"]'));
     if (!expanded) {
       nodes.forEach((node) => {
         const id = node.getAttribute("data-block-id");
-        if (id) nextRects.set(id, node.getBoundingClientRect());
+        if (id) nextRects.set(id, { left: node.offsetLeft, top: node.offsetTop });
       });
       flipRectsRef.current = nextRects;
       flipReadyRef.current = false;
@@ -397,7 +397,7 @@ export default function NowFocusOverlay({ schedule, nowFocus, onReportBlock, pen
     if (!flipReadyRef.current) {
       nodes.forEach((node) => {
         const id = node.getAttribute("data-block-id");
-        if (id) nextRects.set(id, node.getBoundingClientRect());
+        if (id) nextRects.set(id, { left: node.offsetLeft, top: node.offsetTop });
       });
       flipRectsRef.current = nextRects;
       flipReadyRef.current = true;
@@ -407,7 +407,9 @@ export default function NowFocusOverlay({ schedule, nowFocus, onReportBlock, pen
     nodes.forEach((node) => {
       const id = node.getAttribute("data-block-id");
       if (!id) return;
-      const next = node.getBoundingClientRect();
+      // Use list coordinates: expanding the bottom-anchored window must not
+      // be mistaken for a task moving inside the list.
+      const next = { left: node.offsetLeft, top: node.offsetTop };
       const previous = flipRectsRef.current.get(id);
       if (previous && !reducedMotion && typeof node.animate === "function") {
         const deltaX = previous.left - next.left;
@@ -415,7 +417,7 @@ export default function NowFocusOverlay({ schedule, nowFocus, onReportBlock, pen
         if (Math.abs(deltaX) > 1 || Math.abs(deltaY) > 1) {
           const animation = node.animate(
             [{ transform: `translate(${deltaX}px, ${deltaY}px)` }, { transform: "translate(0, 0)" }],
-            { duration: 460, easing: "cubic-bezier(.22, 1, .36, 1)", fill: "both" },
+            { duration: 200, easing: "cubic-bezier(.2, .8, .2, 1)" },
           );
           flipAnimationsRef.current.add(animation);
           animation.finished.catch(() => {}).finally(() => flipAnimationsRef.current.delete(animation));
