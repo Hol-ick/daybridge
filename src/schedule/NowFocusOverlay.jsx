@@ -86,7 +86,6 @@ const OVERLAY_CARD_GAP = 6;
 const OVERLAY_PANEL_TOP_PADDING = 10;
 const OVERLAY_TOOLBAR_HEIGHT = 60;
 const OVERLAY_TOOLBAR_GAP = 6;
-const OVERLAY_EMPTY_LIST_HEIGHT = 62;
 // The manual form lives in the footer flow (rather than covering the list),
 // so reserve only the additional height it needs beyond the normal toolbar.
 const OVERLAY_MANUAL_FORM_EXTRA_HEIGHT = 8;
@@ -95,7 +94,7 @@ const OVERLAY_MANUAL_FORM_EXTRA_HEIGHT = 8;
 function expandedOverlayHeight(blockCount, taskOpen = false) {
   const listHeight = blockCount
     ? blockCount * OVERLAY_CARD_HEIGHT + Math.max(0, blockCount - 1) * OVERLAY_CARD_GAP
-    : OVERLAY_EMPTY_LIST_HEIGHT;
+    : 0;
   return Math.min(
     OVERLAY_EXPANDED_HEIGHT,
     OVERLAY_COLLAPSED_HEIGHT + OVERLAY_PANEL_TOP_PADDING + listHeight + OVERLAY_TOOLBAR_GAP + OVERLAY_TOOLBAR_HEIGHT

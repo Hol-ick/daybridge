@@ -64,7 +64,9 @@ with sync_playwright() as p:
      settled(page)
      assert len(moves)==1 and card.bounding_box()['y']>other.bounding_box()['y']
      page.screenshot(path=str(out/'desktop-reordered.png'),animations='disabled')
-   else:page.screenshot(path=str(out/(name+'-expanded.png')),animations='disabled')
+   else:
+    assert before['height']<150,'An empty list must not reserve an invisible card row'
+    page.screenshot(path=str(out/(name+'-expanded.png')),animations='disabled')
    for _ in range(3):
     toggle.evaluate('e=>e.click()');page.wait_for_timeout(35);toggle.evaluate('e=>e.click()')
    settled(page);expect(toggle).to_have_attribute('aria-expanded','true')
