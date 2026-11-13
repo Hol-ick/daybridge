@@ -7,7 +7,7 @@ import { bindOverlayMagnet, currentSurface, openDashboardSettings, placeOverlayI
 import Item from "./todometer/components/Item.jsx";
 import NowFocusOverlay, { OverlaySettingsModal } from "./schedule/NowFocusOverlay.jsx";
 import ScheduleDashboard from "./schedule/ScheduleDashboard.jsx";
-import { resolveActivityDate } from "./schedule/activity-date.js";
+import { resolveActivityDate, kstDate, millisecondsUntilNextActivityDate } from "./schedule/activity-date.js";
 import { recordRuntimeEvent } from "./runtime-log.js";
 import styles from "./ScheduleSurface.module.css";
 import { fetchBridge, savedNotice } from "./bridge-client.js";
@@ -20,10 +20,6 @@ import { resolveNowFocus } from "./schedule/scheduler.js";
 const BRIDGE_URL = "http://127.0.0.1:39393";
 const OVERLAY_PRIVACY_KEY = "daybridge.overlay-private.v1";
 const OPEN_SETTINGS_KEY = "daybridge.open-settings.v1";
-
-function kstDate() {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul" }).format(new Date());
-}
 
 function initialPrivateMode() {
   try { return localStorage.getItem(OVERLAY_PRIVACY_KEY) === "true"; } catch { return false; }
@@ -65,6 +61,7 @@ export default function ScheduleSurface() {
   const { board, expandedQuestId } = useAppState();
   const { toggleQuest, refresh, applyBoard } = useAppActions();
   const [surface] = useState(currentSurface);
+  const [today, setToday] = useState(kstDate);
   const [schedule, setSchedule] = useState(/** @type {import("./schedule/ui-types").UiSchedule | null} */ (null));
   const [nowFocus, setNowFocus] = useState(/** @type {import("./schedule/ui-types").NowFocus | null} */ (null));
   const [calendarCoverage, setCalendarCoverage] = useState("attention");
@@ -99,7 +96,19 @@ export default function ScheduleSurface() {
   const [storageDirectoryLoading, setStorageDirectoryLoading] = useState(false);
   // The overlay always represents today. A board persisted while the bridge
   // was unavailable must not pin schedule requests to yesterday's date.
-  const activityDate = resolveActivityDate(board, kstDate());
+  const activityDate = resolveActivityDate(board, today);
+  useEffect(() => {
+    const checkDate = () => setToday(kstDate());
+    const onVisible = () => { if (document.visibilityState === "visible") checkDate(); };
+    const midnight = window.setTimeout(checkDate, Math.max(1, millisecondsUntilNextActivityDate()));
+    window.addEventListener("focus", checkDate);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearTimeout(midnight);
+      window.removeEventListener("focus", checkDate);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [activityDate]);
 
   useEffect(() => {
     document.body.dataset.surface = surface;
@@ -116,6 +125,7 @@ export default function ScheduleSurface() {
         : fetchBridge(`${BRIDGE_URL}/api/schedule?date=${requestDate}`);
       const result = await readJson(await request);
       if (!result?.schedule) throw new Error("schedule payload missing");
+      if (requestDate !== kstDate()) return null;
       setSchedule(result.schedule);
       setNowFocus(result.nowFocus);
       setCalendarCoverage(result.schedule?.calendar?.coverage || "attention");
@@ -127,6 +137,7 @@ export default function ScheduleSurface() {
       // A date with no board is a normal empty-todo state, not a reason to
       // retain yesterday's cards. Retaining them made their status requests
       // target today's missing board and appear to ignore card clicks.
+      if (requestDate !== kstDate()) return null;
       if (errorStatus(error) === 404) {
         setSchedule(emptyTodoSchedule(requestDate));
         setNowFocus({ state: "todo_list", block: null, nextFocus: null });
@@ -259,9 +270,13 @@ export default function ScheduleSurface() {
     return () => { disposed = true; window.clearInterval(timer); window.clearTimeout(stop); unlisten?.(); };
   }, [dailyDefaultsLoaded, loadDailyDefaults, loadScheduleSettings, loadStorageLocation, scheduleSettingsLoaded, storageDirectoryLoaded, surface]);
   useEffect(() => {
-    const interval = window.setInterval(() => { void loadSchedule({ quiet: true }); }, 60_000);
+    const interval = window.setInterval(() => {
+      const date = kstDate();
+      setToday(date);
+      if (date === activityDate) void loadSchedule({ quiet: true });
+    }, 60_000);
     return () => window.clearInterval(interval);
-  }, [loadSchedule]);
+  }, [loadSchedule, activityDate]);
   useEffect(() => {
     const syncPrivacyMode = (/** @type {StorageEvent} */ event) => {
       if (event.key === OVERLAY_PRIVACY_KEY) setPrivateMode(event.newValue === "true");
@@ -327,6 +342,7 @@ export default function ScheduleSurface() {
       // deadline when it is sent, rather than while earlier clicks are saving.
       blockReportQueue.current = sending.then(() => {}, () => {});
       const result = await sending;
+      if (activityDate !== kstDate()) return true;
       setSchedule(result.schedule);
       setNowFocus(result.nowFocus);
       setNotice("");
@@ -490,10 +506,12 @@ export default function ScheduleSurface() {
   }, [activityDate, dailyDefaultsDraft, dailyDefaultsLoaded, loadSchedule, scheduleSettingsDraft, storageDirectoryDraft, surface]);
 
   const displayedSchedule = useMemo(() => {
-    if (!schedule || !Object.keys(optimisticStatuses).length) return schedule;
+    const previousDay = schedule && schedule.date < activityDate;
+    if (!schedule || !previousDay && !Object.keys(optimisticStatuses).length) return schedule;
     return { ...schedule, blocks: schedule.blocks.map(block => optimisticStatuses[block.id]
-      ? { ...block, status: optimisticStatuses[block.id] } : block) };
-  }, [schedule, optimisticStatuses]);
+      ? { ...block, status: optimisticStatuses[block.id] } : block)
+      .filter(block => !previousDay || block.status !== "completed") };
+  }, [schedule, optimisticStatuses, activityDate]);
   const displayedNowFocus = useMemo(() => displayedSchedule && displayedSchedule !== schedule
     ? resolveNowFocus(displayedSchedule, `${new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 19)}+09:00`)
     : nowFocus, [displayedSchedule, schedule, nowFocus]);
