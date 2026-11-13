@@ -55,6 +55,9 @@ with sync_playwright() as p:
    expect(page.get_by_test_id('now-focus-overlay-leave-time')).to_have_count(0)
    target=trash.bounding_box();page.mouse.move(target['x']+target['width']/2,target['y']+target['height']/2,steps=12)
    expect(trash).to_have_attribute('data-trash-active','true')
+   preview=page.get_by_test_id('now-focus-overlay-drag-preview');expect(preview).to_be_visible()
+   assert preview.evaluate("e=>e.parentElement.dataset.testid==='now-focus-overlay-surface'")
+   expect(preview).to_contain_text('놓으면 폐기')
    same_box(surface.bounding_box(),before);same_box(card.bounding_box(),card_before)
    page.screenshot(path=str(out/(status+'-trash-active.png')),animations='disabled')
    page.mouse.up();expect(card).to_have_count(0)
@@ -62,7 +65,7 @@ with sync_playwright() as p:
    assert len(requests)==1 and requests[0]['blockId']=='source' and not reports and not moves
    assert not errors,errors
    page.screenshot(path=str(out/(status+'-discarded.png')),animations='disabled')
-   results.append({'status':status,'realMouseDiscarded':True,'otherCardPreserved':True,'accidentalStatusOrMoveRequests':0,'terminalReorderPrevented':status in ['completed','deferred','skipped'],'dragGeometryStable':True,'trashReplacesSummary':True})
+   results.append({'status':status,'realMouseDiscarded':True,'otherCardPreserved':True,'accidentalStatusOrMoveRequests':0,'terminalReorderPrevented':status in ['completed','deferred','skipped'],'dragGeometryStable':True,'trashReplacesSummary':True,'dragPreviewAboveTrash':True})
   finally:context.close()
  browser.close()
  (out/'result.json').write_text(json.dumps({'passed':True,'cases':results},indent=2),encoding='utf-8')

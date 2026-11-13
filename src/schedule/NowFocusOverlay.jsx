@@ -763,20 +763,6 @@ export default function NowFocusOverlay({ schedule, nowFocus, onReportBlock, pen
               ))}
             </ol>
           ) : <span className="memo-sr-only">{todoListMode ? "오늘 할 일이 없습니다." : "오늘 배치된 일정이 없습니다."}</span>}
-          {dragPreview && !trashActive ? (
-            <div
-              className={[styles.compactBlock, styles.focus, styles.dragPreview].join(" ")}
-              data-testid="now-focus-overlay-drag-preview"
-              aria-hidden="true"
-              style={{ left: `${dragPreview.left}px`, top: `${dragPreview.top}px`, width: `${dragPreview.width}px`, height: `${dragPreview.height}px` }}
-            >
-              <div className={styles.compactBlockTop}>
-                <span className={styles.compactBlockTime}>{formatTime(dragPreview.block?.startAt ?? dragPreview.block?.start ?? dragPreview.block?.startTime)}</span>
-                <span className={styles.dragPreviewHint}>이동 중</span>
-              </div>
-              <OverlayTitle className={styles.compactBlockTitle}>{privateMode ? "집중 시간" : scheduleBlockTitle(dragPreview.block)}</OverlayTitle>
-            </div>
-          ) : null}
           <footer className={styles.expandedFooter} aria-label="시간표 도구">
             <div className={styles.manualTaskFooter}><ManualTaskForm compact iconOnly resetSignal={taskResetSignal} onOpenChange={setTaskOpen} onSubmit={onAddManualTask} /></div>
             <button type="button" className={styles.iconAction} onClick={onOpenMemoArchive} data-testid="now-focus-overlay-memo-archive" data-tauri-drag-region="false" aria-label="메모 보관함" title="메모 보관함">
@@ -787,6 +773,20 @@ export default function NowFocusOverlay({ schedule, nowFocus, onReportBlock, pen
             </button>
           </footer>
         </section>
+        {dragPreview ? (
+          <div
+            className={[styles.compactBlock, styles.focus, styles.dragPreview, trashActive ? styles.dragPreviewDiscard : ""].join(" ")}
+            data-testid="now-focus-overlay-drag-preview"
+            aria-hidden="true"
+            style={{ left: `${dragPreview.left}px`, top: `${dragPreview.top}px`, width: `${dragPreview.width}px`, height: `${dragPreview.height}px` }}
+          >
+            <div className={styles.compactBlockTop}>
+              <span className={styles.compactBlockTime}>{formatTime(dragPreview.block?.startAt ?? dragPreview.block?.start ?? dragPreview.block?.startTime)}</span>
+              <span className={styles.dragPreviewHint}>{trashActive ? "놓으면 폐기" : "이동 중"}</span>
+            </div>
+            <OverlayTitle className={styles.compactBlockTitle}>{privateMode ? "집중 시간" : scheduleBlockTitle(dragPreview.block)}</OverlayTitle>
+          </div>
+        ) : null}
         <div className={styles.summary} data-testid="now-focus-overlay-summary">
           {draggingBlockId ? (
             <div

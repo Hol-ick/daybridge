@@ -451,3 +451,6 @@
   .expandedPanel { transform:none; }
   .compactBlock, .dragPreview, .summary > button, .trashZone { animation:none; transition:none; }
 }
+
+.dragPreview.dragPreviewDiscard { opacity:1; border-color:var(--db-danger); background:color-mix(in srgb,var(--db-danger) 10%,var(--db-raised)); }
+.dragPreviewDiscard .dragPreviewHint { color:var(--db-danger); }
