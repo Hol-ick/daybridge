@@ -352,8 +352,8 @@ async function discardScheduleBlockUnlocked(dataDir, date, input = {}) {
   if (!schedule) return null;
   const source = schedule.blocks.find((block) => block.id === blockId);
   if (!source) return { schedule: null, discard: null };
-  const terminal = new Set(["completed", "deferred", "skipped"]);
-  if (source.type !== "focus" || terminal.has(source.status)) throw new TypeError("Only an open focus block can be discarded.");
+  const terminal = new Set(["deferred", "skipped"]);
+  if (source.type !== "focus" || terminal.has(source.status)) throw new TypeError("Only an open or completed focus block can be discarded.");
   const discardedAt = now();
   const discard = {
     blockId: source.id,

@@ -163,12 +163,11 @@ function OverlayScheduleItem({ block, reporting = false, privateMode, onMove, ca
   const start = formatTime(block?.startAt ?? block?.start ?? block?.startTime);
   const title = privateMode && kind === "focus" ? "집중 시간" : scheduleBlockTitle(block);
   const label = start;
-  // Untimed todo lists can reorder cards (without inventing times) and can
-  // also send an open card to the discard target.
-  const draggable = !reporting && actionable && (typeof onMove === "function" || canDiscard);
+  const draggable = !reporting && (actionable && (typeof onMove === "function" || canDiscard)
+    || kind === "focus" && status === "completed" && canDiscard);
   const clickable = kind === "focus" && typeof onStatusChange === "function";
   const handleKeyDown = (/** @type {import("react").KeyboardEvent<HTMLLIElement>} */ event) => {
-    if (draggable && ["ArrowUp", "ArrowDown"].includes(event.key)) {
+    if (draggable && actionable && ["ArrowUp", "ArrowDown"].includes(event.key)) {
       event.preventDefault();
       onKeyboardMove?.(block.id, event.key);
       return;
@@ -465,6 +464,7 @@ export default function NowFocusOverlay({ schedule, nowFocus, onReportBlock, pen
     const node = element instanceof Element ? element : null;
     const trash = node?.closest('[data-testid="now-focus-overlay-trash"]');
     if (trash) return { card: null, trash, targetId: "" };
+    if (!movableBlocks.some(item => item.id === sourceId)) return { card: null, trash: null, targetId: "" };
 
     // A narrow exact-card hit area made a perfectly reasonable release in the
     // 6px gap between cards cancel the move. Resolve the entire vertical lane
