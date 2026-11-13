@@ -1,8 +1,14 @@
 # Daybridge Project Status
 
 - Status: active
-- Last updated: 2026-10-29 KST
+- Last updated: 2026-11-13 KST
 - Repository: https://github.com/Hol-ick/daybridge
+
+## Startup and completed-card rollover — 2026-11-13
+
+The installed operating app remains **0.2.214**, revised build `6d3d94f2f0747a368a93697c38e1dfa64b97e509`. Canonical Run/Start Menu paths, enabled startup state, pinned physical pointer/profile/store and ordinary startup command were verified. No scheduled task/service was added and Windows was not rebooted; actual next-login execution remains untested. The current widget is mounted and natively visible, and the user confirmed visibility and expansion.
+
+Completed cards remain visible on their completion day and leave the widget when the KST date changes. Midnight, suspension/focus recovery and delayed prior-day responses now use the new date. Completion history and unfinished carryover remain preserved. The final authoritative restart check retained 857 runtime files, 27 completed history blocks, 17 protected files and six browser preferences. Date/carryover tests, final rendered midnight/resume behavior, reduced-motion optimistic interactions, typecheck, build, signature/payload checks and operating installation passed. See the [worklog](worklogs/2026-11-13_startup-and-completed-rollover.md) for evidence and the corrected legacy-pointer validation boundary. Earlier version/build statements below are historical.
 
 ## Process recovery incident — 2026-10-29
 
