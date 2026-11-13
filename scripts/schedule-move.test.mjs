@@ -28,14 +28,14 @@ async function createBoard(dataDir) {
   await writeFile(join(dataDir, "boards", `${DATE}.json`), JSON.stringify({ schemaVersion: 2, activityDate: DATE, quests, sourceWarnings: [] }));
 }
 
-test("completed focus cards can be discarded without erasing their completion report or returning after rebuild", async () => {
+for (const status of ["completed", "deferred", "skipped"]) test(`${status} focus cards can be discarded without erasing their report or returning after rebuild`, async () => {
   const f=await startFixtureBridge();
   const post=async(path,body)=>fetch(f.baseUrl+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({activityDate:DATE,...body})});
   try {
     await createBoard(f.dataDir);
     const initial=await (await post("/api/schedule/rebuild",{})).json();
     const source=initial.schedule.blocks.find(b=>b.type==="focus");
-    assert.equal((await post("/api/schedule/block-report",{blockId:source.id,status:"completed"})).status,200);
+    assert.equal((await post("/api/schedule/block-report",{blockId:source.id,status})).status,200);
     const boardPath=join(f.dataDir,"boards",DATE+".json");
     const boardBefore=await readFile(boardPath,"utf8");
     assert.equal((await post("/api/schedule/block-move",{blockId:source.id,targetBlockId:initial.schedule.blocks[1].id,position:"after"})).status,400);

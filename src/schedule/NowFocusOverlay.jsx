@@ -86,22 +86,19 @@ const OVERLAY_CARD_GAP = 6;
 const OVERLAY_PANEL_TOP_PADDING = 10;
 const OVERLAY_TOOLBAR_HEIGHT = 60;
 const OVERLAY_TOOLBAR_GAP = 6;
-const OVERLAY_TRASH_HEIGHT = 57;
-const OVERLAY_TRASH_GAP = 6;
 const OVERLAY_EMPTY_LIST_HEIGHT = 62;
 // The manual form lives in the footer flow (rather than covering the list),
 // so reserve only the additional height it needs beyond the normal toolbar.
 const OVERLAY_MANUAL_FORM_EXTRA_HEIGHT = 8;
 
-/** @param {number} blockCount @param {boolean} [trashVisible] @param {boolean} [taskOpen] */
-function expandedOverlayHeight(blockCount, trashVisible = false, taskOpen = false) {
+/** @param {number} blockCount @param {boolean} [taskOpen] */
+function expandedOverlayHeight(blockCount, taskOpen = false) {
   const listHeight = blockCount
     ? blockCount * OVERLAY_CARD_HEIGHT + Math.max(0, blockCount - 1) * OVERLAY_CARD_GAP
     : OVERLAY_EMPTY_LIST_HEIGHT;
   return Math.min(
     OVERLAY_EXPANDED_HEIGHT,
     OVERLAY_COLLAPSED_HEIGHT + OVERLAY_PANEL_TOP_PADDING + listHeight + OVERLAY_TOOLBAR_GAP + OVERLAY_TOOLBAR_HEIGHT
-      + (trashVisible ? OVERLAY_TRASH_GAP + OVERLAY_TRASH_HEIGHT : 0)
       + (taskOpen ? OVERLAY_MANUAL_FORM_EXTRA_HEIGHT : 0),
   );
 }
@@ -159,12 +156,11 @@ function OverlayTitle({ children, className = "", ...props }) {
 function OverlayScheduleItem({ block, reporting = false, privateMode, onMove, canDiscard = false, onStatusChange, onScheduleDragStart, onKeyboardMove, draggingBlockId, dropTargetId, dropPosition, swapRole, swapDirection, suppressClickRef }) {
   const kind = scheduleBlockKind(block);
   const status = block?.status;
-  const actionable = kind === "focus" && status !== "completed" && status !== "deferred";
+  const actionable = kind === "focus" && !["completed", "deferred", "skipped"].includes(status || "planned");
   const start = formatTime(block?.startAt ?? block?.start ?? block?.startTime);
   const title = privateMode && kind === "focus" ? "집중 시간" : scheduleBlockTitle(block);
   const label = start;
-  const draggable = !reporting && (actionable && (typeof onMove === "function" || canDiscard)
-    || kind === "focus" && status === "completed" && canDiscard);
+  const draggable = !reporting && kind === "focus" && (canDiscard || actionable && typeof onMove === "function");
   const clickable = kind === "focus" && typeof onStatusChange === "function";
   const handleKeyDown = (/** @type {import("react").KeyboardEvent<HTMLLIElement>} */ event) => {
     if (draggable && actionable && ["ArrowUp", "ArrowDown"].includes(event.key)) {
@@ -381,7 +377,7 @@ export default function NowFocusOverlay({ schedule, nowFocus, onReportBlock, pen
   const summaryTitle = todoListMode
     ? (todoSummaryBlock ? scheduleBlockTitle(todoSummaryBlock) : "남은 일정이 없습니다.")
     : idle ? workdayCountdown.label : title;
-  const targetExpandedHeight = expandedOverlayHeight(blocks.length, Boolean(draggingBlockId), taskOpen);
+  const targetExpandedHeight = expandedOverlayHeight(blocks.length, taskOpen);
   // The list only becomes scrollable after the native overlay has reached its
   // maximum height. Short schedules grow around every visible card instead.
   const listCanScroll = targetExpandedHeight >= OVERLAY_EXPANDED_HEIGHT;
@@ -766,7 +762,7 @@ export default function NowFocusOverlay({ schedule, nowFocus, onReportBlock, pen
               ))}
             </ol>
           ) : <span className="memo-sr-only">{todoListMode ? "오늘 할 일이 없습니다." : "오늘 배치된 일정이 없습니다."}</span>}
-          {dragPreview ? (
+          {dragPreview && !trashActive ? (
             <div
               className={[styles.compactBlock, styles.focus, styles.dragPreview].join(" ")}
               data-testid="now-focus-overlay-drag-preview"
@@ -789,22 +785,22 @@ export default function NowFocusOverlay({ schedule, nowFocus, onReportBlock, pen
               <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9.8 3.7 10.4 2h3.2l.6 1.7 1.6.9 1.7-.5 2.2 2.2-.5 1.7.9 1.6 1.7.6v3.2l-1.7.6-.9 1.6.5 1.7-2.2 2.2-1.7-.5-1.6.9-.6 1.7h-3.2l-.6-1.7-1.6-.9-1.7.5-2.2-2.2.5-1.7-.9-1.6-1.7-.6v-3.2l1.7-.6.9-1.6-.5-1.7 2.2-2.2 1.7.5 1.6-.9Z" /><circle cx="12" cy="12" r="3.1" /></svg>
             </button>
           </footer>
+        </section>
+        <div className={styles.summary} data-testid="now-focus-overlay-summary">
           {draggingBlockId ? (
             <div
               className={[styles.trashZone, trashActive ? styles.trashActive : ""].filter(Boolean).join(" ")}
               data-testid="now-focus-overlay-trash"
               data-trash-active={trashActive ? "true" : "false"}
               aria-label={trashActive ? "놓으면 작업 폐기" : "작업을 폐기하려면 여기로 끌기"}
-              style={dragPreview ? { height: `${dragPreview.height}px` } : undefined}
+              data-tauri-drag-region="false"
             >
               <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                 <path d="M5 7h14M9 7V5h6v2m-8 3v7m4-7v7m4-7v7M7 7l1 13h8l1-13" />
               </svg>
               <span>{trashActive ? "놓으면 폐기" : "여기로 폐기"}</span>
             </div>
-          ) : null}
-        </section>
-        <div className={styles.summary} data-testid="now-focus-overlay-summary">
+          ) : <>
         <button
           className={styles.open}
           type="button"
@@ -840,6 +836,7 @@ export default function NowFocusOverlay({ schedule, nowFocus, onReportBlock, pen
           <span className={styles.timerLabel}>{workdayCountdown.label}</span>
           <strong className={styles.timerValue} data-testid="now-focus-overlay-leave-time-value">{workdayCountdown.time}</strong>
         </button>
+          </>}
         </div>
       </div>
       {settingsOpen ? <OverlaySettingsModal privateMode={privateMode} onClose={onCloseSettings} onSubmit={onSaveSettings} onRefreshWidget={onRefreshWidget} refreshingWidget={refreshingWidget} dailyDefaults={dailyDefaults} onDailyDefaultsChange={onDailyDefaultsChange} dailyDefaultsLoading={dailyDefaultsLoading} scheduleSettings={scheduleSettings} onScheduleSettingsChange={onScheduleSettingsChange} scheduleSettingsLoading={scheduleSettingsLoading} appearance={appearance} onAppearanceChange={onAppearanceChange} storageDirectory={storageDirectory} onStorageDirectoryChange={onStorageDirectoryChange} storageDirectoryLoading={storageDirectoryLoading} notice={notice} /> : null}
