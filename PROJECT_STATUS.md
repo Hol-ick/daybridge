@@ -4,6 +4,12 @@
 - Last updated: 2026-11-13 KST
 - Repository: https://github.com/Hol-ick/daybridge
 
+## Completed-card trash drag — 2026-11-13
+
+Operating **0.2.214** build `7f14dc2c43fab809d1efc305d9817815128d9299`, bridge `0.2.214+c1a21312739e`, allows completed cards to be dragged into the existing trash target. Both the UI drag gate and HTTP discard restriction were corrected after reproducing their failures. Completed-card reordering stays disabled; completion reports and discard receipts remain, and rebuild does not resurrect the removed card.
+
+Real browser mouse checks passed for completed/in-progress/planned cards, with one discard request per drop, no accidental status/move request and the other card preserved. Schedule regressions 27/27, date rollover, optimistic status handling, typecheck, frontend build, signed payload 10/10 and actual operating installation passed. Before user acceptance deletion, 861 files, 27 completed history blocks, 17 protected files and six browser preferences matched the authoritative pre-install snapshot. Native widget visibility and canonical startup/store identity are verified; current Windows mouse acceptance is pending. See the [worklog](worklogs/2026-11-13_completed-trash.md). Earlier build statements below are historical.
+
 ## Startup and completed-card rollover — 2026-11-13
 
 The installed operating app remains **0.2.214**, revised build `6d3d94f2f0747a368a93697c38e1dfa64b97e509`. Canonical Run/Start Menu paths, enabled startup state, pinned physical pointer/profile/store and ordinary startup command were verified. No scheduled task/service was added and Windows was not rebooted; actual next-login execution remains untested. The current widget is mounted and natively visible, and the user confirmed visibility and expansion.

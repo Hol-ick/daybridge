@@ -29,6 +29,15 @@ with sync_playwright() as p:
    page.goto(base+'/?surface=overlay',wait_until='domcontentloaded');page.get_by_test_id('now-focus-overlay-open').click();settled(page)
    card=page.get_by_test_id('now-focus-overlay-block-source')
    expect(card).to_have_attribute('data-drag-enabled','true',timeout=1200)
+   if status=='completed':
+    box=card.bounding_box();x=box['x']+box['width']/2;y=box['y']+box['height']/2
+    page.mouse.move(x,y);page.mouse.down();page.mouse.move(x+10,y+10,steps=3)
+    expect(page.get_by_test_id('now-focus-overlay-trash')).to_be_visible();settled(page)
+    other=page.get_by_test_id('now-focus-overlay-block-other').bounding_box()
+    page.mouse.move(other['x']+other['width']/2,other['y']+other['height']/2,steps=8);page.mouse.up()
+    expect(card).to_have_attribute('data-status','completed')
+    assert not requests and not reports and not moves,'A completed card may only be discarded, not reordered'
+    settled(page)
    box=card.bounding_box();x=box['x']+box['width']/2;y=box['y']+box['height']/2
    page.mouse.move(x,y);page.mouse.down();page.mouse.move(x+10,y+10,steps=3)
    trash=page.get_by_test_id('now-focus-overlay-trash');expect(trash).to_be_visible();settled(page)
@@ -40,7 +49,7 @@ with sync_playwright() as p:
    assert len(requests)==1 and requests[0]['blockId']=='source' and not reports and not moves
    assert not errors,errors
    page.screenshot(path=str(out/(status+'-discarded.png')),animations='disabled')
-   results.append({'status':status,'realMouseDiscarded':True,'otherCardPreserved':True,'accidentalStatusOrMoveRequests':0})
+   results.append({'status':status,'realMouseDiscarded':True,'otherCardPreserved':True,'accidentalStatusOrMoveRequests':0,'completedReorderPrevented':status=='completed'})
   finally:context.close()
  browser.close()
  (out/'result.json').write_text(json.dumps({'passed':True,'cases':results},indent=2),encoding='utf-8')
