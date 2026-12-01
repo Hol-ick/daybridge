@@ -16,6 +16,7 @@ mod desktop_launch;
 mod process_lifecycle;
 mod runtime_location;
 mod startup_identity;
+mod startup_schedule;
 mod overlay_recovery;
 mod automatic_update;
 mod update_install;
@@ -48,7 +49,7 @@ static BRIDGE_INITIALIZATION_FINISHED: AtomicBool = AtomicBool::new(false);
 static RUNTIME_LOG_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(windows)]
-fn configure_windows_startup() -> Result<(), String> {
+fn configure_windows_startup(app: &tauri::AppHandle) -> Result<(), String> {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
 
     let executable = std::env::current_exe()
@@ -60,7 +61,18 @@ fn configure_windows_startup() -> Result<(), String> {
         .map_err(|error| format!("Windows 시작 항목을 열 수 없습니다: {error}"))?;
     run_key
         .set_value(WINDOWS_STARTUP_VALUE, &quoted_executable)
-        .map_err(|error| format!("Windows 시작 항목을 저장할 수 없습니다: {error}"))
+        .map_err(|error| format!("Windows 시작 항목을 저장할 수 없습니다: {error}"))?;
+    if let Ok(app_data_dir) = app.path().app_data_dir() {
+        startup_schedule::cleanup_legacy_keep_alive_script(&app_data_dir);
+    }
+    if let Err(error) = startup_schedule::ensure_scheduled_task(&executable) {
+        let _ = append_runtime_event(
+            app,
+            "scheduled_task_registration_error",
+            &json!({ "error": error }).to_string(),
+        );
+    }
+    Ok(())
 }
 
 fn app_data_file(app: &tauri::AppHandle, file_name: &str) -> Result<PathBuf, String> {
@@ -100,7 +112,13 @@ fn request_explicit_exit(app: &tauri::AppHandle, reason: &str) {
             if let Some(parent) = marker.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
-            if let Err(error) = std::fs::write(&marker, reason) {
+            let (boot_epoch_secs, session_id) = startup_schedule::current_session_fingerprint();
+            let payload = startup_schedule::format_explicit_exit_marker(
+                reason,
+                boot_epoch_secs,
+                session_id,
+            );
+            if let Err(error) = std::fs::write(&marker, payload) {
                 let _ = append_runtime_event(
                     app,
                     "explicit_exit_marker_write_error",
@@ -246,6 +264,7 @@ fn start_local_bridge_locked(app: &tauri::AppHandle, replace_existing: bool) -> 
         .env("DAYBRIDGE_LOCATION_PATH", &context.pointer)
         .env("DAYBRIDGE_EXPECTED_DATA_DIR", &context.data)
         .env("MARU_ENV_PROFILE", &context.profile)
+        .env("DAYBRIDGE_PRODUCTION", if cfg!(debug_assertions) { "0" } else { "1" })
         .current_dir(&runtime.working_directory)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -694,11 +713,17 @@ fn apply_overlay_visibility(app: &tauri::AppHandle) -> Result<bool, String> {
 fn overlay_is_off_screen(app: &tauri::AppHandle, window: &WebviewWindow) -> Result<bool, String> {
     let position = window.outer_position().map_err(|e| e.to_string())?;
     let size = window.outer_size().map_err(|e| e.to_string())?;
+    let scale = window.scale_factor().unwrap_or(1.0).max(0.5);
+    // Judge visibility against the actual collapsed card footprint rather than
+    // the full transparent 760x720 canvas so an off-screen card is not missed.
+    let card_width = ((OVERLAY_CARD_WIDTH as f64) * scale).round().max(1.0) as u32;
+    let card_height = ((OVERLAY_COLLAPSED_HEIGHT as f64) * scale).round().max(1.0) as u32;
+    let effective_size = (size.width.min(card_width), size.height.min(card_height));
     let monitor = window.current_monitor().map_err(|e| e.to_string())?
         .or(app.primary_monitor().map_err(|e| e.to_string())?);
     Ok(monitor.is_some_and(|monitor| {
         let work = monitor.work_area();
-        position_is_outside_work_area((position.x, position.y), (size.width, size.height),
+        position_is_outside_work_area((position.x, position.y), effective_size,
             (work.position.x, work.position.y), (work.size.width, work.size.height))
     }))
 }
@@ -1019,20 +1044,37 @@ fn main() {
         process_lifecycle::bootstrap_event("runtime_location_failed",json!({"error":error}));
         std::process::exit(2);
     }
+    let ensure_running = args == [std::ffi::OsString::from(startup_schedule::ENSURE_RUNNING_ARG)];
+    if role == startup_identity::LaunchRole::Installed && ensure_running {
+        if startup_identity::is_application_running() {
+            return;
+        }
+        if let Some(app_data) = std::env::var_os("APPDATA").map(PathBuf::from) {
+            let marker = app_data.join("com.daybridge.widget").join(EXPLICIT_EXIT_MARKER_FILE);
+            if marker.exists() {
+                let raw = std::fs::read_to_string(&marker).unwrap_or_default();
+                let (boot_epoch, session_id) = startup_schedule::current_session_fingerprint();
+                if startup_schedule::is_explicit_exit_active_for_session(&raw, boot_epoch, session_id) {
+                    return;
+                }
+                let _ = std::fs::remove_file(&marker);
+            }
+        }
+    }
     // Start-menu, installer and terminal launches all go through Explorer once.
     // The persistent UI and its guardian must never inherit a launcher's job.
-    if role == startup_identity::LaunchRole::Installed && args.is_empty() {
+    if role == startup_identity::LaunchRole::Installed && (args.is_empty() || ensure_running) {
         let executable = std::env::current_exe().expect("Daybridge executable path");
         let mut last_error=String::new();
-        process_lifecycle::bootstrap_event("desktop_launch_requested",json!({"version":env!("CARGO_PKG_VERSION")}));
+        process_lifecycle::bootstrap_event("desktop_launch_requested",json!({"version":env!("CARGO_PKG_VERSION"),"ensureRunning":ensure_running}));
         for attempt in 0..15 {
             match desktop_launch::launch(&executable,"--desktop-ui") {
-                Ok(())=>{process_lifecycle::bootstrap_event("desktop_launch_dispatched",json!({"attempt":attempt+1}));return;}
+                Ok(())=>{process_lifecycle::bootstrap_event("desktop_launch_dispatched",json!({"attempt":attempt+1,"ensureRunning":ensure_running}));return;}
                 Err(error)=>last_error=error,
             }
             thread::sleep(Duration::from_secs(2));
         }
-        process_lifecycle::bootstrap_event("desktop_launch_failed",json!({"error":last_error,"attempts":15}));
+        process_lifecycle::bootstrap_event("desktop_launch_failed",json!({"error":last_error,"attempts":15,"ensureRunning":ensure_running}));
         eprintln!("Daybridge 독립 실행 실패: {last_error}");
         std::process::exit(2);
     }
@@ -1045,7 +1087,13 @@ fn main() {
     if desktop_update { std::env::set_var("DAYBRIDGE_UPDATE_PLAN", &args[2]); }
     let _instance = match startup_identity::acquire_instance() {
         Ok(Some(guard)) => guard,
-        Ok(None) => return,
+        Ok(None) => {
+            process_lifecycle::bootstrap_event(
+                "instance_already_running",
+                json!({ "debug": cfg!(debug_assertions) }),
+            );
+            return;
+        }
         Err(error) => { eprintln!("{error}"); std::process::exit(2); }
     };
     let installed_launch = role == startup_identity::LaunchRole::Installed;
@@ -1066,7 +1114,7 @@ fn main() {
             // builds depend on the local Vite server and must not become a
             // stale Windows startup entry after a reboot.
             if installed_launch {
-                if let Err(error) = configure_windows_startup() {
+                if let Err(error) = configure_windows_startup(app.handle()) {
                     eprintln!("Daybridge 자동 시작 등록 실패: {error}");
                     let _ = append_runtime_event(
                         app.handle(),

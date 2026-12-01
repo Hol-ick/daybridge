@@ -30,10 +30,23 @@ impl Drop for InstanceGuard {
 }
 
 #[cfg(windows)]
+fn instance_mutex_name() -> windows::core::PCWSTR {
+    use windows::core::w;
+    if cfg!(debug_assertions) {
+        w!("Local\\DaybridgeWidgetApplication.Dev")
+    } else {
+        w!("Local\\DaybridgeWidgetApplication")
+    }
+}
+
+#[cfg(windows)]
 pub fn acquire_instance() -> Result<Option<InstanceGuard>, String> {
-    use windows::{core::w, Win32::{Foundation::{GetLastError, ERROR_ALREADY_EXISTS, CloseHandle}, System::Threading::CreateMutexW}};
+    use windows::Win32::{
+        Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS},
+        System::Threading::CreateMutexW,
+    };
     unsafe {
-        let handle = CreateMutexW(None, false, w!("Local\\DaybridgeWidgetApplication"))
+        let handle = CreateMutexW(None, false, instance_mutex_name())
             .map_err(|error| format!("Daybridge 실행 잠금 실패: {error}"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
             let _ = CloseHandle(handle);
@@ -44,10 +57,29 @@ pub fn acquire_instance() -> Result<Option<InstanceGuard>, String> {
     }
 }
 
+#[cfg(windows)]
+pub fn is_application_running() -> bool {
+    use windows::Win32::{
+        Foundation::CloseHandle,
+        System::Threading::{OpenMutexW, SYNCHRONIZATION_ACCESS_RIGHTS},
+    };
+    unsafe {
+        match OpenMutexW(SYNCHRONIZATION_ACCESS_RIGHTS(0x00100000), false, instance_mutex_name()) {
+            Ok(handle) => {
+                let _ = CloseHandle(handle);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+}
+
 #[cfg(not(windows))]
 pub struct InstanceGuard;
 #[cfg(not(windows))]
 pub fn acquire_instance() -> Result<Option<InstanceGuard>, String> { Ok(Some(InstanceGuard)) }
+#[cfg(not(windows))]
+pub fn is_application_running() -> bool { false }
 
 #[cfg(test)]
 mod tests {

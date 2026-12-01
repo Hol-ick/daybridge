@@ -259,18 +259,26 @@ function mergeInboxIntoBoard(board, inbox) {
   }
   return { ...(board || emptyBoard(inbox.date)), quests: [...quests.values()] };
 }
+let storageMutationChain = Promise.resolve();
+function withStorageMutationLock(work) {
+  const run = storageMutationChain.then(work, work);
+  storageMutationChain = run.then(() => {}, () => {});
+  return run;
+}
 async function setDataDirectory(nextPath) {
-  const value = typeof nextPath === "string" ? nextPath.trim() : "";
-  if (!value) throw new TypeError("dataDirectory is required.");
-  const next = resolve(value);
-  await mkdir(next, { recursive: true });
-  await mkdir(join(next, "logs"), { recursive: true });
-  await atomicWrite(LOCATION_PATH, { schemaVersion: 1, dataDirectory: next, updatedAt: now() });
-  DATA_DIR = next;
-  DATA_LOCATION_SOURCE = "pointer";
-  RUNTIME_LOG_PATH = join(DATA_DIR, "logs", "bridge-events.ndjson");
-  TEXT_LOG_DIRECTORY = join(DATA_DIR, "logs");
-  return DATA_DIR;
+  return withStorageMutationLock(async () => {
+    const value = typeof nextPath === "string" ? nextPath.trim() : "";
+    if (!value) throw new TypeError("dataDirectory is required.");
+    const next = resolve(value);
+    await mkdir(next, { recursive: true });
+    await mkdir(join(next, "logs"), { recursive: true });
+    await atomicWrite(LOCATION_PATH, { schemaVersion: 1, dataDirectory: next, updatedAt: now() });
+    DATA_DIR = next;
+    DATA_LOCATION_SOURCE = "pointer";
+    RUNTIME_LOG_PATH = join(DATA_DIR, "logs", "bridge-events.ndjson");
+    TEXT_LOG_DIRECTORY = join(DATA_DIR, "logs");
+    return DATA_DIR;
+  });
 }
 async function loadConfig() {
   return (await readRuntimeConfiguration({ dataDir: DATA_DIR, profilePath: PROFILE_PATH })).config;
@@ -300,29 +308,32 @@ function sendHtml(response, status, markup) {
   response.writeHead(status, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
   response.end(`<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Daybridge Calendar</title><style>body{margin:0;display:grid;min-height:100vh;place-items:center;background:#15161a;color:#f5f5f6;font:15px/1.6 system-ui,sans-serif}.card{width:min(360px,calc(100% - 40px));padding:28px;border:1px solid #30323a;border-radius:14px;background:#1e2026;box-shadow:0 18px 60px #0005}strong{display:block;font-size:20px;margin-bottom:8px}p{margin:0;color:#b7bac4}</style><main class="card">${markup}</main></html>`);
 }
-async function writeEvent(event) {
-  await atomicWrite(join(DATA_DIR, "events", event.activityDate, event.id + ".json"), event);
-  await enqueueHandoff({ dataDir: DATA_DIR, event });
+async function writeEvent(event, rootDir = DATA_DIR) {
+  await atomicWrite(join(rootDir, "events", event.activityDate, event.id + ".json"), event);
+  await enqueueHandoff({ dataDir: rootDir, event });
   return false; // Delivery is acknowledged only after local commit.
 }
 function activitySubject({ type = "task", id, questId, title }) {
   return { type, id: sanitizeText(id, 120), questId: sanitizeText(questId, 120), title: sanitizeText(title, 180) };
 }
 async function handleReport(body) {
-  const activityDate = safeDate(body.activityDate); const questId = typeof body.questId === "string" ? body.questId : ""; const status = typeof body.status === "string" ? body.status : "";
-  if (!activityDate || !questId || !VALID_STATUSES.has(status)) return { status: 400, body: { error: "activityDate, questId, and status are required." } };
-  const path = boardPath(activityDate); const inbox = await readScheduleInbox(activityDate); const board = mergeInboxIntoBoard(await readJson(path), inbox);
-  if (!board || !Array.isArray(board.quests)) return { status: 404, body: { error: "No quest board exists for this date." } };
-  const quest = board.quests.find((item) => item && item.id === questId);
-  if (!quest) return { status: 404, body: { error: "Quest was not found." } };
-  quest.status = status; quest.state = status === "not_started" ? "ready" : status === "paused" ? "deferred" : status; quest.steps = normalizeSteps(body.steps, Array.isArray(quest.steps) ? quest.steps : []); quest.progress = { completed: quest.steps.filter((step) => step.completed).length, total: quest.steps.length }; quest.currentAction = sanitizeText(body.nextAction, 240); quest.updatedAt = now();
-  const report = { id: randomUUID(), occurredAt: quest.updatedAt, status, note: sanitizeText(body.note), nextAction: sanitizeText(body.nextAction, 240), source: "daybridge" };
-  quest.reports = [...(Array.isArray(quest.reports) ? quest.reports : []), report].slice(-20); board.generatedAt = now(); board.sourceCoverage = Array.isArray(board.sourceWarnings) && board.sourceWarnings.length ? "attention" : "connected";
-  await atomicWrite(path, board); await atomicWrite(join(DATA_DIR, "boards", "latest.json"), board);
-  const event = { schemaVersion: 1, id: report.id, eventType: "quest_status_report", activityDate, occurredAt: report.occurredAt, source: "daybridge", sensitivity: "sanitized", quest: { id: quest.id, missionId: quest.missionId || null, title: sanitizeText(quest.title, 180), project: sanitizeText(quest.project, 100), status: quest.status, state: quest.state, progress: quest.progress, carryoverCount: quest.carryoverCount || 0, firstStep: sanitizeText(quest.firstStep, 240), doneWhen: sanitizeText(quest.doneWhen, 240), sourceLabel: sanitizeText(quest.sourceLabel, 100), sourcePath: sanitizeText(quest.sourcePath, 220) }, report };
-  const mirrored = await writeEvent(event);
-  await recordActivity(DATA_DIR, { activityDate, occurredAt: report.occurredAt, action: "status_changed", subject: activitySubject({ id: quest.id, questId: quest.id, title: quest.title }), details: { status: quest.status } });
-  return { status: 200, body: responseBody(board, mirrored ? "connected" : "local", mirrored) };
+  return withStorageMutationLock(async () => {
+    const rootDir = DATA_DIR;
+    const activityDate = safeDate(body.activityDate); const questId = typeof body.questId === "string" ? body.questId : ""; const status = typeof body.status === "string" ? body.status : "";
+    if (!activityDate || !questId || !VALID_STATUSES.has(status)) return { status: 400, body: { error: "activityDate, questId, and status are required." } };
+    const path = join(rootDir, "boards", `${activityDate}.json`); const inbox = await readScheduleInbox(activityDate); const board = mergeInboxIntoBoard(await readJson(path), inbox);
+    if (!board || !Array.isArray(board.quests)) return { status: 404, body: { error: "No quest board exists for this date." } };
+    const quest = board.quests.find((item) => item && item.id === questId);
+    if (!quest) return { status: 404, body: { error: "Quest was not found." } };
+    quest.status = status; quest.state = status === "not_started" ? "ready" : status === "paused" ? "deferred" : status; quest.steps = normalizeSteps(body.steps, Array.isArray(quest.steps) ? quest.steps : []); quest.progress = { completed: quest.steps.filter((step) => step.completed).length, total: quest.steps.length }; quest.currentAction = sanitizeText(body.nextAction, 240); quest.updatedAt = now();
+    const report = { id: randomUUID(), occurredAt: quest.updatedAt, status, note: sanitizeText(body.note), nextAction: sanitizeText(body.nextAction, 240), source: "daybridge" };
+    quest.reports = [...(Array.isArray(quest.reports) ? quest.reports : []), report].slice(-20); board.generatedAt = now(); board.sourceCoverage = Array.isArray(board.sourceWarnings) && board.sourceWarnings.length ? "attention" : "connected";
+    await atomicWrite(path, board); await atomicWrite(join(rootDir, "boards", "latest.json"), board);
+    const event = { schemaVersion: 1, id: report.id, eventType: "quest_status_report", activityDate, occurredAt: report.occurredAt, source: "daybridge", sensitivity: "sanitized", quest: { id: quest.id, missionId: quest.missionId || null, title: sanitizeText(quest.title, 180), project: sanitizeText(quest.project, 100), status: quest.status, state: quest.state, progress: quest.progress, carryoverCount: quest.carryoverCount || 0, firstStep: sanitizeText(quest.firstStep, 240), doneWhen: sanitizeText(quest.doneWhen, 240), sourceLabel: sanitizeText(quest.sourceLabel, 100), sourcePath: sanitizeText(quest.sourcePath, 220) }, report };
+    const mirrored = await writeEvent(event, rootDir);
+    await recordActivity(rootDir, { activityDate, occurredAt: report.occurredAt, action: "status_changed", subject: activitySubject({ id: quest.id, questId: quest.id, title: quest.title }), details: { status: quest.status } });
+    return { status: 200, body: responseBody(board, mirrored ? "connected" : "local", mirrored) };
+  });
 }
 const MANUAL_DURATIONS = new Set([50, 100, 150]);
 function manualDuration(value) {

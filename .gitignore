@@ -12,3 +12,12 @@ src-tauri/resources/
 test-artifacts/
 __pycache__/
 .runtime-data/
+.audit/
+*.bak
+/activity/
+/boards/
+/events/
+/logs/
+/schedules/
+/daily-defaults.json
+/schedule-settings.json

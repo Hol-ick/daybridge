@@ -126,6 +126,14 @@ trait Host {
         false
     }
 }
+fn nsis_update_args(installation: &Path) -> Vec<String> {
+    vec![
+        "/S".into(),
+        "/UPDATE".into(),
+        format!("/D={}", installation.display()),
+    ]
+}
+
 fn state(root: &Path, version: &str, phase: &str, code: &str) -> Result<()> {
     write(
         &root.join("result.json"),
@@ -179,27 +187,26 @@ fn transaction(root: &Path, plan: &Value, host: &mut impl Host) -> Result<()> {
         state(root, version, "completed", "")
     })();
     if let Err(code) = result {
-        state(root, version, "failed", &code)?;
+        let _ = state(root, version, "failed", &code);
         if host.installer_running() {
-            state(root, version, "installer_still_running", &code)?;
+            let _ = state(root, version, "installer_still_running", &code);
             return Err(code);
         }
         if changed {
-            host.stop_new(plan)?;
+            let _ = host.stop_new(plan);
             copy_inventory(&backup, &install, &files)?;
-            write(
-                &root
-                    .parent()
-                    .ok_or("invalid_cache")?
-                    .join("failed-version.json"),
-                &json!({"version":version,"code":code}),
-            )?;
+            if let Some(parent) = root.parent() {
+                let _ = write(
+                    &parent.join("failed-version.json"),
+                    &json!({"version":version,"code":code}),
+                );
+            }
         }
         if !host.parent_running() && hash(&exe)? == text(plan, "oldHash")? {
             host.restore_launch(plan)?;
-            state(root, version, "rolled_back", &code)?;
+            let _ = state(root, version, "rolled_back", &code);
         } else {
-            state(root, version, "aborted", &code)?;
+            let _ = state(root, version, "aborted", &code);
         }
         return Err(code);
     }
@@ -365,10 +372,10 @@ mod native {
         }
         fn install(&mut self, package: &Path, installation: &Path) -> Result<()> {
             use std::os::windows::process::CommandExt;
+            let args = nsis_update_args(installation);
             self.setup = Some(
                 Command::new(package)
-                    .arg("/S")
-                    .arg(format!("/D={}", installation.display()))
+                    .args(&args)
                     .creation_flags(0x08000000)
                     .spawn()
                     .map_err(|_| "installer_start_failed")?,
@@ -667,6 +674,11 @@ mod tests {
     #[test]
     fn invalid_signatures_are_never_accepted() {
         assert!(verify_package(b"not signed", "invalid").is_err());
+    }
+    #[test]
+    fn nsis_update_args_include_update_flag_before_destination() {
+        let args = nsis_update_args(Path::new(r"C:\Apps\Daybridge"));
+        assert_eq!(args, vec!["/S", "/UPDATE", r"/D=C:\Apps\Daybridge"]);
     }
     #[cfg(windows)]
     #[test]

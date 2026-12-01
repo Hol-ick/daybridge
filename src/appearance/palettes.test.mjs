@@ -18,9 +18,12 @@ test('every palette keeps normal text, muted text, paper and action labels reada
 });
 test('management chrome has one app title bar and keeps native dismissal semantics',()=>{
   const config=JSON.parse(readFileSync(new URL('../../src-tauri/tauri.conf.json',import.meta.url)));
-  assert.equal(config.app.windows.find(w=>w.label==='dashboard').decorations,false);
+  const dashboard=config.app.windows.find(w=>w.label==='dashboard');
+  assert.equal(dashboard.title,'Daybridge 관리');
+  assert.equal(dashboard.decorations,false);
   const main=readFileSync(new URL('../../src-tauri/src/main.rs',import.meta.url),'utf8');
-  assert.match(main,/\.title\("Daybridge 관리"\)\s*\.decorations\(false\)/);
+  const secondary=readFileSync(new URL('../../src-tauri/src/secondary_windows.rs',import.meta.url),'utf8');
+  assert.match(secondary,/WebviewWindowBuilder::from_config\(app, config\)/);
   assert.match(main,/Window dismissal must leave the tray and global memo shortcut alive/);
   const permissions=JSON.parse(readFileSync(new URL('../../src-tauri/capabilities/default.json',import.meta.url))).permissions;
   for(const method of ['close','minimize','toggle-maximize','start-dragging'])assert(permissions.includes(`core:window:allow-${method}`));
