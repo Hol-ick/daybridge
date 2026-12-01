@@ -41,12 +41,17 @@ fn instance_mutex_name() -> windows::core::PCWSTR {
 
 #[cfg(windows)]
 pub fn acquire_instance() -> Result<Option<InstanceGuard>, String> {
+    acquire_named_instance(instance_mutex_name())
+}
+
+#[cfg(windows)]
+fn acquire_named_instance(name: windows::core::PCWSTR) -> Result<Option<InstanceGuard>, String> {
     use windows::Win32::{
         Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS},
         System::Threading::CreateMutexW,
     };
     unsafe {
-        let handle = CreateMutexW(None, false, instance_mutex_name())
+        let handle = CreateMutexW(None, false, name)
             .map_err(|error| format!("Daybridge 실행 잠금 실패: {error}"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
             let _ = CloseHandle(handle);
@@ -100,5 +105,24 @@ mod tests {
     #[test]
     fn windows_installation_paths_ignore_case() {
         assert_eq!(launch_role(Path::new(r"C:\Apps\Daybridge\daybridge.exe"), Some(Path::new(r"c:\apps\daybridge\DAYBRIDGE.EXE"))), LaunchRole::Installed);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reentry_cannot_acquire_the_lock_until_the_first_holder_exits() {
+        use windows::core::PCWSTR;
+
+        let name = format!("Local\\DaybridgeApplicationTest-{}", std::process::id())
+            .encode_utf16()
+            .chain(Some(0))
+            .collect::<Vec<_>>();
+        let first = acquire_named_instance(PCWSTR(name.as_ptr())).unwrap().unwrap();
+        let contender_name = name.clone();
+        assert!(std::thread::spawn(move || {
+            acquire_named_instance(PCWSTR(contender_name.as_ptr())).unwrap().is_none()
+        }).join().unwrap());
+        // Rejected handles must not hold the singleton open after the owner exits.
+        drop(first);
+        assert!(acquire_named_instance(PCWSTR(name.as_ptr())).unwrap().is_some());
     }
 }

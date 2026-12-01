@@ -193,7 +193,7 @@ fn transaction(root: &Path, plan: &Value, host: &mut impl Host) -> Result<()> {
             return Err(code);
         }
         if changed {
-            let _ = host.stop_new(plan);
+            host.stop_new(plan)?;
             copy_inventory(&backup, &install, &files)?;
             if let Some(parent) = root.parent() {
                 let _ = write(
@@ -569,6 +569,8 @@ mod tests {
     struct FakeHost {
         package_fails: bool,
         start_fails: bool,
+        installer_still_running: bool,
+        stop_error: Option<&'static str>,
         installed: bool,
         started: bool,
         restored: bool,
@@ -588,9 +590,12 @@ mod tests {
         fn install(&mut self, package: &Path, install: &Path) -> Result<()> {
             self.installed = true;
             fs::copy(package, install.join("daybridge.exe")).unwrap();
+            fs::write(install.join("bridge-runtime/node.exe"), b"new runtime").unwrap();
+            fs::remove_file(install.join("uninstall.exe")).unwrap();
             if self.package_fails {
                 Err("installer_failed".into())
             } else {
+                fs::write(install.join("uninstall.exe"), b"new uninstaller").unwrap();
                 Ok(())
             }
         }
@@ -603,16 +608,31 @@ mod tests {
             }
         }
         fn stop_new(&mut self, _: &Value) -> Result<()> {
-            Ok(())
+            self.stop_error.map_or(Ok(()), |code| Err(code.into()))
         }
-        fn restore_launch(&mut self, _: &Value) -> Result<()> {
+        fn installer_running(&mut self) -> bool {
+            self.installer_still_running
+        }
+        fn restore_launch(&mut self, plan: &Value) -> Result<()> {
+            let install = path(plan, "install")?;
+            assert_eq!(fs::read(install.join("daybridge.exe")).unwrap(), b"original executable");
+            assert_eq!(fs::read(install.join("bridge-runtime/node.exe")).unwrap(), b"original runtime");
+            assert_eq!(fs::read(install.join("uninstall.exe")).unwrap(), b"original uninstaller");
             self.restored = true;
             Ok(())
         }
     }
     #[test]
-    fn install_and_readiness_failures_restore_only_program_files() {
-        for case in 0..4 {
+    fn update_restores_partial_replacement_only_after_processes_can_stop() {
+        for (case, expected, phase) in [
+            ("success", Ok(()), Some("completed")),
+            ("partial-install", Err("installer_failed"), Some("rolled_back")),
+            ("readiness-failure", Err("new_app_exited"), Some("rolled_back")),
+            ("tampered-package", Err("payload_changed"), None),
+            ("installer-running", Err("installer_failed"), Some("installer_still_running")),
+            ("new-app-in-use", Err("rollback_deferred_memo_in_use"), Some("failed")),
+            ("new-app-stop-denied", Err("owned_process_stop_failed"), Some("failed")),
+        ] {
             let fixture = std::env::temp_dir().join(format!(
                 "daybridge-update-transaction-{}-{case}",
                 std::process::id()
@@ -624,6 +644,7 @@ mod tests {
             let exe = install.join("daybridge.exe");
             fs::write(&exe, b"original executable").unwrap();
             fs::write(install.join("bridge-runtime/node.exe"), b"original runtime").unwrap();
+            fs::write(install.join("uninstall.exe"), b"original uninstaller").unwrap();
             let memo = root.join("memos/state.json");
             fs::write(
                 &memo,
@@ -642,29 +663,40 @@ mod tests {
             let memos = inventory(&root.join("memos")).unwrap();
             let pointer_hash = hash(&pointer).unwrap();
             let mut host = FakeHost {
-                package_fails: case == 1,
-                start_fails: case == 2,
+                package_fails: matches!(case, "partial-install" | "installer-running"),
+                start_fails: matches!(case, "readiness-failure" | "new-app-in-use" | "new-app-stop-denied"),
+                installer_still_running: case == "installer-running",
+                stop_error: match case {
+                    "new-app-in-use" => Some("rollback_deferred_memo_in_use"),
+                    "new-app-stop-denied" => Some("owned_process_stop_failed"),
+                    _ => None,
+                },
                 installed: false,
                 started: false,
                 restored: false,
                 parent_alive: true,
             };
-            if case == 3 {
+            if case == "tampered-package" {
                 fs::write(root.join("update.exe"), b"tampered").unwrap();
             }
             let result = transaction(&root, &plan, &mut host);
-            assert_eq!(result.is_ok(), case == 0);
-            if case == 1 || case == 2 {
-                assert!(host.restored);
-                assert_eq!(hash(&exe).unwrap(), text(&plan, "oldHash").unwrap());
-                assert_eq!(
-                    read_json(&root.join("result.json")).unwrap()["phase"],
-                    "rolled_back"
-                );
+            assert_eq!(host.restored, phase == Some("rolled_back"), "{case}");
+            assert_eq!(result.as_ref().map(|_| ()).map_err(String::as_str), expected, "{case}");
+            assert_eq!(host.installed, case != "tampered-package", "{case}");
+            assert_eq!(host.started, host.installed && !host.package_fails, "{case}");
+            if let Some(phase) = phase {
+                assert_eq!(read_json(&root.join("result.json")).unwrap()["phase"], phase, "{case}");
             }
-            if case == 3 {
-                assert!(!host.installed);
-                assert!(!host.restored);
+            if host.installer_still_running || host.stop_error.is_some() {
+                assert_eq!(fs::read(&exe).unwrap(), b"new executable", "{case}");
+                assert_eq!(fs::read(install.join("bridge-runtime/node.exe")).unwrap(), b"new runtime", "{case}");
+                if host.installer_still_running {
+                    assert!(!install.join("uninstall.exe").exists(), "{case}");
+                } else {
+                    assert_eq!(fs::read(install.join("uninstall.exe")).unwrap(), b"new uninstaller", "{case}");
+                }
+                assert_eq!(fs::read(root.join("previous-program/daybridge.exe")).unwrap(), b"original executable");
+                assert!(!fixture.join("failed-version.json").exists(), "{case}");
             }
             assert_eq!(inventory(&root.join("memos")).unwrap(), memos);
             assert_eq!(hash(&pointer).unwrap(), pointer_hash);

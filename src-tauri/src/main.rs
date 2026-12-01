@@ -797,13 +797,8 @@ fn main() {
         }
         if let Some(app_data) = std::env::var_os("APPDATA").map(PathBuf::from) {
             let marker = app_data.join("com.daybridge.widget").join(EXPLICIT_EXIT_MARKER_FILE);
-            if marker.exists() {
-                let raw = std::fs::read_to_string(&marker).unwrap_or_default();
-                let (boot_epoch, session_id) = startup_schedule::current_session_fingerprint();
-                if startup_schedule::is_explicit_exit_active_for_session(&raw, boot_epoch, session_id) {
-                    return;
-                }
-                let _ = std::fs::remove_file(&marker);
+            if startup_schedule::explicit_exit_requested(&marker, startup_schedule::current_session_fingerprint()) {
+                return;
             }
         }
     }
@@ -811,18 +806,21 @@ fn main() {
     // The persistent UI and its guardian must never inherit a launcher's job.
     if role == startup_identity::LaunchRole::Installed && (args.is_empty() || ensure_running) {
         let executable = std::env::current_exe().expect("Daybridge executable path");
-        let mut last_error=String::new();
         process_lifecycle::bootstrap_event("desktop_launch_requested",json!({"version":env!("CARGO_PKG_VERSION"),"ensureRunning":ensure_running}));
-        for attempt in 0..15 {
-            match desktop_launch::launch(&executable,"--desktop-ui") {
-                Ok(())=>{process_lifecycle::bootstrap_event("desktop_launch_dispatched",json!({"attempt":attempt+1,"ensureRunning":ensure_running}));return;}
-                Err(error)=>last_error=error,
+        match desktop_launch::retry_startup_dispatch(
+            || desktop_launch::launch(&executable, "--desktop-ui"),
+            || thread::sleep(Duration::from_secs(2)),
+        ) {
+            Ok(attempt) => {
+                process_lifecycle::bootstrap_event("desktop_launch_dispatched",json!({"attempt":attempt,"ensureRunning":ensure_running}));
+                return;
             }
-            thread::sleep(Duration::from_secs(2));
+            Err(error) => {
+                process_lifecycle::bootstrap_event("desktop_launch_failed",json!({"error":error,"attempts":desktop_launch::STARTUP_ATTEMPTS,"ensureRunning":ensure_running}));
+                eprintln!("Daybridge 독립 실행 실패: {error}");
+                std::process::exit(2);
+            }
         }
-        process_lifecycle::bootstrap_event("desktop_launch_failed",json!({"error":last_error,"attempts":15,"ensureRunning":ensure_running}));
-        eprintln!("Daybridge 독립 실행 실패: {last_error}");
-        std::process::exit(2);
     }
     let desktop_ui=args == [std::ffi::OsString::from("--desktop-ui")];
     let desktop_update=args.len()==3 && args[0]=="--desktop-ui" && args[1]=="--update-plan" && Path::new(&args[2]).is_absolute();

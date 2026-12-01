@@ -202,6 +202,12 @@ mod tests {
         )
         .unwrap();
         assert!(Witness::open(&dir, "test", &exe).is_none());
+        let crash_residue = dir.join(".test-crashed.tmp");
+        std::fs::write(&crash_residue, b"{\"pid\":").unwrap();
+        assert!(Witness::open(&dir, "test", &exe).is_none());
+        publish(&dir, "test").unwrap();
+        assert!(Witness::open(&dir, "test", &exe).is_some());
+        assert_eq!(std::fs::read(&crash_residue).unwrap(), b"{\"pid\":");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

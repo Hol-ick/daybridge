@@ -3,6 +3,53 @@
 //! tree; it cannot isolate the UI from its recovery process.
 use std::path::Path;
 
+pub const STARTUP_ATTEMPTS: usize = 15;
+
+pub fn retry_startup_dispatch(
+    mut dispatch: impl FnMut() -> Result<(), String>,
+    mut wait: impl FnMut(),
+) -> Result<usize, String> {
+    for attempt in 1..STARTUP_ATTEMPTS {
+        if dispatch().is_ok() {
+            return Ok(attempt);
+        }
+        wait();
+    }
+    dispatch().map(|()| STARTUP_ATTEMPTS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_recovers_when_the_desktop_becomes_ready_during_retry() {
+        let waits = std::cell::Cell::new(0);
+        let result = retry_startup_dispatch(
+            || if waits.get() >= 2 { Ok(()) } else { Err("desktop_not_ready".into()) },
+            || waits.set(waits.get() + 1),
+        );
+        assert_eq!(result, Ok(3));
+        assert_eq!(waits.get(), 2);
+    }
+
+    #[test]
+    fn startup_stops_retrying_and_returns_the_last_dispatch_error() {
+        let mut calls = 0;
+        let mut waits = 0;
+        let result = retry_startup_dispatch(
+            || {
+                calls += 1;
+                Err(format!("desktop_launch_denied_{calls}"))
+            },
+            || waits += 1,
+        );
+        assert_eq!(result, Err("desktop_launch_denied_15".into()));
+        assert_eq!(calls, 15);
+        assert_eq!(waits, 14);
+    }
+}
+
 #[cfg(windows)]
 pub fn launch(executable: &Path, arguments: &str) -> Result<(), String> {
     let executable = executable.to_path_buf();

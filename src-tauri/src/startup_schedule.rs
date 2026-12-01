@@ -79,6 +79,13 @@ pub fn is_explicit_exit_active_for_session(
         && current_boot_epoch_secs.abs_diff(marker_boot) <= BOOT_EPOCH_TOLERANCE_SECS
 }
 
+pub fn explicit_exit_requested(marker: &Path, (boot_epoch_secs, session_id): (u64, u32)) -> bool {
+    match std::fs::read_to_string(marker) {
+        Ok(raw) => is_explicit_exit_active_for_session(&raw, boot_epoch_secs, session_id),
+        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
 pub fn cleanup_legacy_keep_alive_script(app_data_dir: &Path) {
     let legacy = app_data_dir.join(LEGACY_KEEP_ALIVE_SCRIPT);
     if legacy.exists() {
@@ -147,5 +154,49 @@ mod tests {
     #[test]
     fn legacy_plain_text_marker_remains_active() {
         assert!(is_explicit_exit_active_for_session("tray_quit", 1_796_085_000, 1));
+    }
+
+    #[test]
+    fn explicit_exit_file_guards_only_current_session_or_unknown_markers() {
+        let root = std::env::temp_dir().join(format!("daybridge-exit-marker-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let marker = root.join("explicit-exit.flag");
+        let fingerprint = (10_000, 3);
+        std::fs::write(root.join(".ui-crash.tmp"), b"incomplete process identity").unwrap();
+        assert!(!explicit_exit_requested(&marker, fingerprint));
+
+        for (contents, active) in [
+            (format_explicit_exit_marker("tray_quit", 9_880, 3), true),
+            (format_explicit_exit_marker("tray_quit", 9_879, 3), false),
+            (format_explicit_exit_marker("tray_quit", 10_000, 2), false),
+            ("automatic_update".into(), true),
+            ("{\"reason\":".into(), true),
+        ] {
+            std::fs::write(&marker, &contents).unwrap();
+            assert_eq!(explicit_exit_requested(&marker, fingerprint), active, "{contents}");
+            assert_eq!(std::fs::read_to_string(&marker).unwrap(), contents);
+        }
+        std::fs::remove_file(&marker).unwrap();
+        // The NUL is rejected at the filesystem boundary on every host.
+        let invalid_path = root.join("blocked\0path").join("explicit-exit.flag");
+        assert!(explicit_exit_requested(&invalid_path, fingerprint));
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let stale = format_explicit_exit_marker("tray_quit", 9_000, 3);
+            std::fs::write(&marker, &stale).unwrap();
+            let exclusive = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&marker)
+                .unwrap();
+            assert!(std::fs::read_to_string(&marker).is_err());
+            assert!(explicit_exit_requested(&marker, fingerprint));
+            drop(exclusive);
+            assert!(!explicit_exit_requested(&marker, fingerprint));
+            assert_eq!(std::fs::read_to_string(&marker).unwrap(), stale);
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

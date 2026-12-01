@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {mkdtemp,mkdir,readFile,writeFile,rm,access} from 'node:fs/promises';
+import {syncBuiltinESMExports} from 'node:module';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
@@ -8,6 +10,71 @@ import {fileURLToPath} from 'node:url';
 import {bootstrapContext} from './bridge/bootstrap-context.mjs';
 import {startFixtureBridge} from './test-support/fixture-bridge.mjs';
 import {runtimeHealth} from './bridge/runtime-info.mjs';
+
+test('bootstrap distinguishes a late native pointer from a denied read', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'daybridge-context-retry-'));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const pointer = join(root, 'pointer.json');
+  const selected = join(root, 'selected');
+  const fallback = join(root, 'fallback');
+  const env = {DAYBRIDGE_LOCATION_PATH: pointer, DAYBRIDGE_DATA_DIR: fallback};
+  const boot = (options = {}) => bootstrapContext({appData: root, env: {...env, ...options}});
+
+  assert.equal(boot().dataDir, fallback);
+  const native = {DAYBRIDGE_EXPECTED_DATA_DIR: selected};
+  assert.throws(() => boot(native), {code: 'native_data_context_mismatch'});
+  const bytes = JSON.stringify({dataDirectory: selected});
+  await writeFile(pointer, bytes);
+
+  const readFileSync = fs.readFileSync;
+  const read = t.mock.method(fs, 'readFileSync', (path, ...args) => {
+    if (path === pointer) throw Object.assign(new Error('fixture read denied'), {code: 'EACCES'});
+    return readFileSync(path, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => boot(native), error =>
+      error.code === 'storage_read_failed' && error.cause?.code === 'EACCES');
+  } finally {
+    read.mock.restore();
+    syncBuiltinESMExports();
+  }
+
+  assert.equal(boot(native).dataDir, selected);
+  assert.equal(await readFile(pointer, 'utf8'), bytes);
+  await assert.rejects(access(fallback), {code: 'ENOENT'});
+});
+
+test('local health stays ready while the handoff root is starting and observes it later', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'daybridge-profile-late-'));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const profilePath = join(root, 'profile.json');
+  const maruRoot = join(root, 'late-handoff');
+  const dataDir = join(root, 'data');
+  const args = {
+    dataDir, defaultDataDir: dataDir, sourceRoot: root, profilePath,
+    locationPath: join(root, 'missing-pointer.json'),
+  };
+  await writeFile(profilePath, JSON.stringify({maru_root: maruRoot}));
+
+  const pending = await runtimeHealth(args);
+  assert.equal(pending.status, 'ok');
+  assert.deepEqual(pending.profile, {state: 'unavailable', code: 'profile_root_unavailable'});
+  assert.equal(pending.handoffSinkDir, null);
+  assert.equal(pending.handoffState.state, 'profile_unconfirmed');
+  const quick = await runtimeHealth({...args, quick: true});
+  assert.equal(quick.status, 'ok');
+  assert.equal(quick.dataDir, dataDir);
+  assert.equal(quick.configurationMismatch.detected, false);
+
+  await mkdir(join(maruRoot, '00_Index'), {recursive: true});
+  await mkdir(join(maruRoot, '04_Operations_And_Automation'));
+  await writeFile(join(maruRoot, 'AGENTS.md'), 'fixture');
+  const recovered = await runtimeHealth(args);
+  assert.equal(recovered.profile.state, 'confirmed');
+  assert.equal(recovered.handoffState.state, 'ready');
+  assert.equal(recovered.dataDir, dataDir);
+});
 
 test('explicit native paths win and a disagreement never creates another data folder',async()=>{
  const root=await mkdtemp(join(tmpdir(),'daybridge-context-'));

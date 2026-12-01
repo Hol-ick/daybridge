@@ -17,6 +17,7 @@ impl Policy {
 #[cfg(windows)]
 mod native {
     use super::*;
+    use crate::startup_schedule::{current_session_fingerprint, explicit_exit_requested};
     use windows::{core::{PCWSTR, w}, Win32::{Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, HANDLE}, System::Threading::{CreateMutexW, OpenMutexW, SYNCHRONIZATION_ACCESS_RIGHTS}}};
     struct Handle(HANDLE);
     impl Drop for Handle { fn drop(&mut self) { unsafe { let _=CloseHandle(self.0); } } }
@@ -55,11 +56,12 @@ mod native {
         let directory=app.path().app_data_dir().map_err(|_|"supervisor_data_missing")?;
         std::thread::spawn(move || {
             let marker=directory.join(super::super::EXPLICIT_EXIT_MARKER_FILE);
+            let exit_requested = || explicit_exit_requested(&marker, current_session_fingerprint());
             let mut witness:Option<super::super::process_lifecycle::Witness>=None;
             let mut last_launch:Option<std::time::Instant>=None;
             let mut last_error:Option<String>=None;
             loop {
-                if marker.exists(){return;}
+                if exit_requested(){return;}
                 match registered_owner(&executable) {
                     Ok(true)=>{},
                     Ok(false)=>{let _=super::super::append_runtime_event(&app,"process_watchdog_monitor_stopped",&serde_json::json!({"reason":"startup_owner_changed"}).to_string());return;}
@@ -70,14 +72,14 @@ mod native {
                 }
                 if let Some(peer)=witness.as_ref() {
                     if let Some(code)=peer.exit_code() {
-                        let _=super::super::append_runtime_event(&app,"supervisor_process_exited",&serde_json::json!({"pid":peer.pid,"exitCode":code,"unexpected":!marker.exists()}).to_string());
+                        let _=super::super::append_runtime_event(&app,"supervisor_process_exited",&serde_json::json!({"pid":peer.pid,"exitCode":code,"unexpected":!exit_requested()}).to_string());
                         witness=None;
                     }
                 }
                 match application_running(w!("Local\\DaybridgeWidgetKeepAlive")) {
                     Ok(true)=>{last_error=None;if witness.is_none(){witness=super::super::process_lifecycle::Witness::open(&directory,"supervisor",&executable);}}
                     Ok(false) if last_launch.map_or(true,|time|time.elapsed()>=Duration::from_secs(15))=>{
-                        if marker.exists(){return;}
+                        if exit_requested(){return;}
                         last_launch=Some(std::time::Instant::now());
                         let result=super::super::desktop_launch::launch(&executable,"--process-supervisor");
                         let _=super::super::append_runtime_event(&app,"process_watchdog_launch_requested",&serde_json::json!({"mechanism":"desktop_shell","success":result.is_ok(),"error":result.err()}).to_string());
@@ -97,6 +99,7 @@ mod native {
         let Some(_guard)=singleton(w!("Local\\DaybridgeWidgetKeepAlive"))? else {return Ok(());};
         let data=PathBuf::from(std::env::var_os("APPDATA").ok_or("supervisor_data_missing")?).join("com.daybridge.widget");
         let marker=data.join(super::super::EXPLICIT_EXIT_MARKER_FILE);
+        let exit_requested = || explicit_exit_requested(&marker, current_session_fingerprint());
         let log=data.join("logs/keep-alive-events.ndjson");
         let mut policy=Policy::default();
         let mut probe_failed=false;
@@ -106,7 +109,7 @@ mod native {
         let mut heartbeat=std::time::Instant::now();
         loop {
             if let Some(peer)=witness.as_ref() {
-                if let Some(code)=peer.exit_code(){event(&log,"app_process_exited",serde_json::json!({"pid":peer.pid,"exitCode":code,"unexpected":!marker.exists()}));witness=None;}
+                if let Some(code)=peer.exit_code(){event(&log,"app_process_exited",serde_json::json!({"pid":peer.pid,"exitCode":code,"unexpected":!exit_requested()}));witness=None;}
             }
             let owner=registered_owner(&exe);
             let running=application_running(w!("Local\\DaybridgeWidgetApplication"));
@@ -115,12 +118,12 @@ mod native {
             let failed=owner.is_err() || running.is_err();
             if failed && !probe_failed {event(&log,"process_watchdog_query_error",serde_json::json!({"error":"liveness_or_owner_probe_failed"}));}
             probe_failed=failed;
-            match policy.tick(owner.ok(),marker.exists(),running.ok()) {
+            match policy.tick(owner.ok(),exit_requested(),running.ok()) {
                 Action::Stop(reason)=>{event(&log,"process_watchdog_stopped",serde_json::json!({"reason":reason}));return Ok(());}
                 Action::Relaunch=>{
                     // Recheck immediately before spawning so an intentional exit
                     // or ownership change cannot race the three-miss delay.
-                    if marker.exists() || registered_owner(&exe)!=Ok(true) {continue;}
+                    if exit_requested() || registered_owner(&exe)!=Ok(true) {continue;}
                     if application_running(w!("Local\\DaybridgeWidgetApplication"))!=Ok(false) {continue;}
                     event(&log,"process_relaunch_requested",serde_json::json!({"reason":"widget_process_missing","consecutiveMisses":3,"mechanism":"desktop_shell"}));
                     match super::super::desktop_launch::launch(&exe,"--desktop-ui") {
