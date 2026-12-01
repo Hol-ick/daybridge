@@ -79,11 +79,16 @@ pub fn is_explicit_exit_active_for_session(
         && current_boot_epoch_secs.abs_diff(marker_boot) <= BOOT_EPOCH_TOLERANCE_SECS
 }
 
-pub fn explicit_exit_requested(marker: &Path, (boot_epoch_secs, session_id): (u64, u32)) -> bool {
+pub fn read_exit_marker(marker: &Path, (boot_epoch_secs, session_id): (u64, u32)) -> std::io::Result<bool> {
     match std::fs::read_to_string(marker) {
-        Ok(raw) => is_explicit_exit_active_for_session(&raw, boot_epoch_secs, session_id),
-        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+        Ok(raw) => Ok(is_explicit_exit_active_for_session(&raw, boot_epoch_secs, session_id)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
     }
+}
+
+pub fn explicit_exit_requested(marker: &Path, fingerprint: (u64, u32)) -> bool {
+    read_exit_marker(marker, fingerprint).unwrap_or(true)
 }
 
 pub fn cleanup_legacy_keep_alive_script(app_data_dir: &Path) {

@@ -51,5 +51,7 @@ test("a packaged restart replaces its own local bridge instead of reusing an old
   const source = await readFile(resolve(root, "src-tauri", "src", "bridge_manager.rs"), "utf8");
   assert.match(source, /fn stop_existing_local_bridge\(/);
   assert.match(source, /bridge_autostart_replacing_existing/);
-  assert.match(source, /stop_existing_local_bridge\(&?app, &script\)/);
+  assert.match(source, /stop_existing_local_bridge\(&?app, &runtime\.node, &script\)/);
+  assert.match(source, /Get-NetTCPConnection -LocalAddress 127\.0\.0\.1/);
+  assert.match(source, /\$_.ExecutablePath -eq \$node/);
 });

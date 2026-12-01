@@ -64,17 +64,28 @@ fn acquire_named_instance(name: windows::core::PCWSTR) -> Result<Option<Instance
 
 #[cfg(windows)]
 pub fn is_application_running() -> bool {
+    probe_named_instance(instance_mutex_name()).unwrap_or(true)
+}
+
+#[cfg(windows)]
+pub fn installed_application_running() -> Result<bool, String> {
+    probe_named_instance(windows::core::w!("Local\\DaybridgeWidgetApplication"))
+}
+
+#[cfg(windows)]
+fn probe_named_instance(name: windows::core::PCWSTR) -> Result<bool, String> {
     use windows::Win32::{
-        Foundation::CloseHandle,
+        Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND},
         System::Threading::{OpenMutexW, SYNCHRONIZATION_ACCESS_RIGHTS},
     };
     unsafe {
-        match OpenMutexW(SYNCHRONIZATION_ACCESS_RIGHTS(0x00100000), false, instance_mutex_name()) {
+        match OpenMutexW(SYNCHRONIZATION_ACCESS_RIGHTS(0x00100000), false, name) {
             Ok(handle) => {
                 let _ = CloseHandle(handle);
-                true
+                Ok(true)
             }
-            Err(_) => false,
+            Err(error) if error.code() == ERROR_FILE_NOT_FOUND.to_hresult() => Ok(false),
+            Err(error) => Err(format!("Daybridge 실행 잠금 확인 실패: {error}")),
         }
     }
 }
@@ -110,19 +121,54 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn reentry_cannot_acquire_the_lock_until_the_first_holder_exits() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::process::{Command, Stdio};
+        use std::sync::mpsc;
         use windows::core::PCWSTR;
 
-        let name = format!("Local\\DaybridgeApplicationTest-{}", std::process::id())
+        const CHILD_NAME: &str = "DAYBRIDGE_TEST_INSTANCE_CHILD_MUTEX";
+        let child_name = std::env::var(CHILD_NAME).ok();
+        let name = child_name.clone()
+            .unwrap_or_else(|| format!("Local\\DaybridgeApplicationTest-{}", std::process::id()));
+        let wide = name
             .encode_utf16()
             .chain(Some(0))
             .collect::<Vec<_>>();
-        let first = acquire_named_instance(PCWSTR(name.as_ptr())).unwrap().unwrap();
-        let contender_name = name.clone();
-        assert!(std::thread::spawn(move || {
-            acquire_named_instance(PCWSTR(contender_name.as_ptr())).unwrap().is_none()
-        }).join().unwrap());
-        // Rejected handles must not hold the singleton open after the owner exits.
-        drop(first);
-        assert!(acquire_named_instance(PCWSTR(name.as_ptr())).unwrap().is_some());
+        let mutex = PCWSTR(wide.as_ptr());
+        if child_name.is_some() {
+            let _guard = acquire_named_instance(mutex).unwrap().unwrap();
+            println!("daybridge-mutex-ready");
+            std::io::stdout().flush().unwrap();
+            let _ = std::io::stdin().read(&mut [0; 1]);
+            return;
+        }
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "startup_identity::tests::reentry_cannot_acquire_the_lock_until_the_first_holder_exits", "--nocapture"])
+            .env(CHILD_NAME, name)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (sender, ready) = mpsc::channel();
+        let stdout = child.stdout.take().unwrap();
+        let reader = std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(std::result::Result::ok) {
+                if line == "daybridge-mutex-ready" {
+                    let _ = sender.send(());
+                    break;
+                }
+            }
+        });
+        let started = ready.recv_timeout(std::time::Duration::from_secs(5));
+        let held = probe_named_instance(mutex);
+        let reentry = acquire_named_instance(mutex);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        reader.join().unwrap();
+        started.unwrap();
+        assert_eq!(held, Ok(true));
+        assert!(reentry.unwrap().is_none());
+        assert_eq!(probe_named_instance(mutex), Ok(false));
+        assert!(acquire_named_instance(mutex).unwrap().is_some());
     }
 }

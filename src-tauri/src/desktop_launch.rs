@@ -6,16 +6,19 @@ use std::path::Path;
 pub const STARTUP_ATTEMPTS: usize = 15;
 
 pub fn retry_startup_dispatch(
+    mut should_dispatch: impl FnMut() -> bool,
     mut dispatch: impl FnMut() -> Result<(), String>,
     mut wait: impl FnMut(),
-) -> Result<usize, String> {
+) -> Result<Option<usize>, String> {
     for attempt in 1..STARTUP_ATTEMPTS {
+        if !should_dispatch() { return Ok(None); }
         if dispatch().is_ok() {
-            return Ok(attempt);
+            return Ok(Some(attempt));
         }
         wait();
     }
-    dispatch().map(|()| STARTUP_ATTEMPTS)
+    if !should_dispatch() { return Ok(None); }
+    dispatch().map(|()| Some(STARTUP_ATTEMPTS))
 }
 
 #[cfg(test)]
@@ -26,10 +29,11 @@ mod tests {
     fn startup_recovers_when_the_desktop_becomes_ready_during_retry() {
         let waits = std::cell::Cell::new(0);
         let result = retry_startup_dispatch(
+            || true,
             || if waits.get() >= 2 { Ok(()) } else { Err("desktop_not_ready".into()) },
             || waits.set(waits.get() + 1),
         );
-        assert_eq!(result, Ok(3));
+        assert_eq!(result, Ok(Some(3)));
         assert_eq!(waits.get(), 2);
     }
 
@@ -38,6 +42,7 @@ mod tests {
         let mut calls = 0;
         let mut waits = 0;
         let result = retry_startup_dispatch(
+            || true,
             || {
                 calls += 1;
                 Err(format!("desktop_launch_denied_{calls}"))
@@ -47,6 +52,22 @@ mod tests {
         assert_eq!(result, Err("desktop_launch_denied_15".into()));
         assert_eq!(calls, 15);
         assert_eq!(waits, 14);
+    }
+
+    #[test]
+    fn scheduled_retry_yields_to_an_exit_marker_written_while_waiting() {
+        let root = std::env::temp_dir().join(format!("daybridge-retry-exit-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let marker = root.join("explicit-exit.flag");
+        let mut dispatches = 0;
+        let result = retry_startup_dispatch(
+            || !crate::startup_schedule::explicit_exit_requested(&marker, (10_000, 3)),
+            || { dispatches += 1; Err("desktop_not_ready".into()) },
+            || std::fs::write(&marker, crate::startup_schedule::format_explicit_exit_marker("tray_quit", 10_000, 3)).unwrap(),
+        );
+        assert_eq!(result, Ok(None));
+        assert_eq!(dispatches, 1);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
 

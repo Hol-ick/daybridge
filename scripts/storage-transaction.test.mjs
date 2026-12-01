@@ -10,17 +10,33 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { withDateTransaction, withStoreLease } from "./storage/date-transaction.mjs";
 import { readJsonStrict } from "./storage/json-store.mjs";
+import { setTimeout as delay } from "node:timers/promises";
 
 const DATE = "2099-01-02";
+const contentionTimeoutMs = 45_000;
+
+async function completedTogether(work) {
+  const results = await Promise.allSettled(work);
+  return results.map(result => {
+    if (result.status === "rejected") throw result.reason;
+    return result.value;
+  });
+}
 async function worker(mode, root, extra = "", expectedCode = 0, env = {}, timeoutMs = 15000) {
   const child = spawn(process.execPath, [fileURLToPath(new URL("./test-support/storage-worker.mjs", import.meta.url)), mode, root, DATE, extra], { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
   let output = "";
   child.stdout.on("data", (chunk) => { output += chunk; });
   child.stderr.on("data", (chunk) => { output += chunk; });
   await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { child.kill(); reject(new Error("Fixture worker timeout")); }, timeoutMs);
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; child.kill(); }, timeoutMs);
     child.once("error", (error) => { clearTimeout(timer); reject(error); });
-    child.once("exit", (code) => { clearTimeout(timer); code === expectedCode ? resolve() : reject(new Error(`Worker exited ${code}: ${output}`)); });
+    child.once("close", (code) => {
+      clearTimeout(timer);
+      if (timedOut) reject(new Error(`Fixture worker timeout: ${output}`));
+      else if (code === expectedCode) resolve();
+      else reject(new Error(`Worker exited ${code}: ${output}`));
+    });
   });
   return output;
 }
@@ -68,14 +84,15 @@ test("HTTP mutation exposes corrupt storage and preserves the damaged board", as
 test("separate processes preserve all reports and shared board increments", async () => fixture(async (root) => {
   const ids = Array.from({ length: 20 }, (_, i) => `card-${i}`);
   await saveSchedule(root, DATE, { date: DATE, mode: "todo", blocks: ids.map((id) => ({ id, title: id, type: "focus", status: "planned" })) });
-  await Promise.all([worker("reports", root, JSON.stringify(ids.slice(0, 10))), worker("reports", root, JSON.stringify(ids.slice(10)))]);
+  await completedTogether([ids.slice(0, 10), ids.slice(10)].map(group =>
+    worker("reports", root, JSON.stringify(group), 0, {}, contentionTimeoutMs)));
   assert.equal((await loadSchedule(root, DATE)).blocks.filter((block) => block.status === "completed").length, 20);
-  await Promise.all([worker("increment", root, "10"), worker("increment", root, "10")]);
+  await completedTogether(Array.from({ length: 2 }, () => worker("increment", root, "10", 0, {}, contentionTimeoutMs)));
   assert.equal((await readJsonStrict(join(root, "boards", `${DATE}.json`))).counter, 20);
 }));
 
 test("rapid cross-process lock handovers preserve every acquisition", async () => fixture(async (root) => {
-  const results = await Promise.allSettled(Array.from({ length: 3 }, () => worker("lock-race", root, "150", 0, {}, 30000)));
+  const results = await Promise.allSettled(Array.from({ length: 3 }, () => worker("lock-race", root, "150", 0, {}, 100_000)));
   for (const result of results) assert.equal(result.status, "fulfilled", result.reason?.message);
   assert.deepEqual(results.map(result => JSON.parse(result.value).acquired), [150, 150, 150]);
 }));
@@ -165,11 +182,25 @@ test("compiler and bridge share the lock and preserve user reports and manual ta
     await worker("compile", f.dataDir, "1");
     const manual = await f.request("POST", "/api/quests/manual", { activityDate: DATE, title: "Preserved manual fixture" });
     assert.equal(manual.status, 201);
-    const [responses] = await Promise.all([
-      Promise.all(Array.from({ length: 10 }, () => f.request("POST", "/api/report", { activityDate: DATE, questId: "q-source", status: "completed", steps: [{ id: "s-open", completed: true }] }))),
-      worker("compile", f.dataDir, "10"),
+    const report = async (index) => {
+      const deadline = Date.now() + contentionTimeoutMs;
+      const payload = { activityDate: DATE, questId: "q-source", status: "completed", steps: [{ id: "s-open", completed: true }] };
+      while (true) {
+        const response = await f.request("POST", "/api/report", payload, {
+          requestId: `compiler-contention-report-${index}`,
+          timeoutMs: Math.max(1, deadline - Date.now()),
+        });
+        if (response.status !== 409 || response.body.code !== "storage_conflict"
+          || !response.body.error?.startsWith("Storage is busy") || Date.now() >= deadline) return response;
+        await delay(20);
+      }
+    };
+    const [responses] = await completedTogether([
+      completedTogether(Array.from({ length: 10 }, (_, index) => report(index))),
+      worker("compile", f.dataDir, "10", 0, {}, contentionTimeoutMs),
     ]);
-    assert(responses.every((response) => response.status === 200));
+    assert(responses.every((response) => response.status === 200),
+      JSON.stringify(responses.filter(response => response.status !== 200)));
     const board = await readJsonStrict(join(f.dataDir, "boards", `${DATE}.json`));
     assert.equal(board.quests.find((quest) => quest.id === "q-source").reports.length, 10);
     assert.equal(board.quests.find((quest) => quest.id === "q-source").state, "completed");

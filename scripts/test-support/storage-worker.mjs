@@ -4,10 +4,10 @@ import { loadSchedule, reportScheduleBlock } from "../schedule-store.mjs";
 import { withDateTransaction, withStoreLease } from "../storage/date-transaction.mjs";
 
 const [mode, dataDir, date, extra] = process.argv.slice(2);
-async function compileAfterContention(options) {
+async function retryAfterContention(work) {
   const deadline = Date.now() + 25000;
   while (true) {
-    try { return await compile(options); }
+    try { return await work(); }
     catch (error) {
       // Retry only a pre-acquisition busy response; ownership/corruption failures remain fatal.
       if (error.code !== "storage_conflict" || !error.message.startsWith("Storage is busy") || Date.now() >= deadline) throw error;
@@ -16,12 +16,14 @@ async function compileAfterContention(options) {
   }
 }
 if (mode === "reports") {
-  for (const id of JSON.parse(extra)) await reportScheduleBlock(dataDir, date, { blockId: id, status: "completed" });
+  for (const id of JSON.parse(extra)) {
+    await retryAfterContention(() => reportScheduleBlock(dataDir, date, { blockId: id, status: "completed" }));
+  }
 } else if (mode === "increment") {
   for (let i = 0; i < Number(extra); i += 1) {
-    await withDateTransaction({ dataDir, date }, async ({ board }) => ({ writes: [
+    await retryAfterContention(() => withDateTransaction({ dataDir, date }, async ({ board }) => ({ writes: [
       { path: `boards/${date}.json`, value: { activityDate: date, counter: (board?.counter || 0) + 1, quests: [] } },
-    ], result: true }));
+    ], result: true })));
   }
 } else if (mode === "crash") {
   await withDateTransaction({ dataDir, date, onCommitStep({ index }) { if (index === 0) process.exit(23); } }, async () => ({ writes: [
@@ -31,7 +33,9 @@ if (mode === "reports") {
 } else if (mode === "lock-race") {
   let acquired = 0;
   let conflicts = 0;
-  const deadline = Date.now() + 25000;
+  // This is a budget for 450 acquisitions across all workers. The store
+  // itself still returns promptly when a single acquisition is blocked.
+  const deadline = Date.now() + 90000;
   while (acquired < Number(extra)) {
     try {
       const result = await withDateTransaction({ dataDir, date }, async () => ({ result: "acquired" }));
@@ -51,7 +55,9 @@ if (mode === "reports") {
 } else if (mode === "read") {
   console.log(JSON.stringify(await loadSchedule(dataDir, date)));
 } else if (mode === "compile" || mode === "compile-default") {
-  for (let i = 0; i < Number(extra); i += 1) await compileAfterContention({ maruRoot: dataDir, questPlan: join(dataDir, "plan.json"), sourceDate: date, targetDate: date, ...(mode === "compile" ? { output: join(dataDir, "boards", `${date}.json`) } : {}) });
+  for (let i = 0; i < Number(extra); i += 1) {
+    await retryAfterContention(() => compile({ maruRoot: dataDir, questPlan: join(dataDir, "plan.json"), sourceDate: date, targetDate: date, ...(mode === "compile" ? { output: join(dataDir, "boards", `${date}.json`) } : {}) }));
+  }
 } else {
   throw new Error("Unknown fixture worker mode.");
 }

@@ -12,11 +12,12 @@ export function createMutationLock() {
 export async function readRequestBody(request, maxBytes = 128 * 1024) {
   const chunks = [];
   let total = 0;
-  for await (const chunk of request) {
+  // Leave the socket open long enough for the caller to send a 413.
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     total += chunk.length;
-    if (total <= maxBytes) chunks.push(chunk);
+    if (total > maxBytes) throw new RequestError(413, "body_too_large", "Request body is too large.");
+    chunks.push(chunk);
   }
-  if (total > maxBytes) throw new RequestError(413, "body_too_large", "Request body is too large.");
   try {
     return JSON.parse(Buffer.concat(chunks).toString("utf8"));
   } catch {

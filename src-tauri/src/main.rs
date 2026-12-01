@@ -776,8 +776,11 @@ fn main() {
         let installed = startup_identity::installed_executable();
         startup_identity::launch_role(&current, installed.as_deref())
     };
+    let ensure_running = args == [std::ffi::OsString::from(startup_schedule::ENSURE_RUNNING_ARG)];
     if let startup_identity::LaunchRole::Redirect(ref installed) = role {
-        match Command::new(installed).spawn() {
+        let mut command = Command::new(installed);
+        if ensure_running { command.arg(startup_schedule::ENSURE_RUNNING_ARG); }
+        match command.spawn() {
             Ok(_) => return,
             Err(error) => { eprintln!("Daybridge 설치본 실행 실패: {error}"); std::process::exit(2); }
         }
@@ -786,21 +789,22 @@ fn main() {
         eprintln!("Daybridge 설치본을 확인할 수 없습니다. 설치된 Daybridge를 복구해 주세요.");
         std::process::exit(2);
     }
+    let should_dispatch = || {
+        if !ensure_running { return true; }
+        if startup_identity::is_application_running() {
+            return false;
+        }
+        std::env::var_os("APPDATA").map(PathBuf::from).is_some_and(|app_data| {
+            let marker = app_data.join("com.daybridge.widget").join(EXPLICIT_EXIT_MARKER_FILE);
+            !startup_schedule::explicit_exit_requested(&marker, startup_schedule::current_session_fingerprint())
+        })
+    };
+    if role == startup_identity::LaunchRole::Installed && !should_dispatch() {
+        return;
+    }
     if let Err(error)=runtime_location::initialize(){
         process_lifecycle::bootstrap_event("runtime_location_failed",json!({"error":error}));
         std::process::exit(2);
-    }
-    let ensure_running = args == [std::ffi::OsString::from(startup_schedule::ENSURE_RUNNING_ARG)];
-    if role == startup_identity::LaunchRole::Installed && ensure_running {
-        if startup_identity::is_application_running() {
-            return;
-        }
-        if let Some(app_data) = std::env::var_os("APPDATA").map(PathBuf::from) {
-            let marker = app_data.join("com.daybridge.widget").join(EXPLICIT_EXIT_MARKER_FILE);
-            if startup_schedule::explicit_exit_requested(&marker, startup_schedule::current_session_fingerprint()) {
-                return;
-            }
-        }
     }
     // Start-menu, installer and terminal launches all go through Explorer once.
     // The persistent UI and its guardian must never inherit a launcher's job.
@@ -808,13 +812,15 @@ fn main() {
         let executable = std::env::current_exe().expect("Daybridge executable path");
         process_lifecycle::bootstrap_event("desktop_launch_requested",json!({"version":env!("CARGO_PKG_VERSION"),"ensureRunning":ensure_running}));
         match desktop_launch::retry_startup_dispatch(
+            should_dispatch,
             || desktop_launch::launch(&executable, "--desktop-ui"),
             || thread::sleep(Duration::from_secs(2)),
         ) {
-            Ok(attempt) => {
+            Ok(Some(attempt)) => {
                 process_lifecycle::bootstrap_event("desktop_launch_dispatched",json!({"attempt":attempt,"ensureRunning":ensure_running}));
                 return;
             }
+            Ok(None) => return,
             Err(error) => {
                 process_lifecycle::bootstrap_event("desktop_launch_failed",json!({"error":error,"attempts":desktop_launch::STARTUP_ATTEMPTS,"ensureRunning":ensure_running}));
                 eprintln!("Daybridge 독립 실행 실패: {error}");

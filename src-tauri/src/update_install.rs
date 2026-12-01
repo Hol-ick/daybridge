@@ -38,7 +38,9 @@ fn write(path: &Path, v: &Value) -> Result<()> {
     fs::rename(&temp, path).map_err(fail)
 }
 fn no_link(path: &Path) -> Result<()> {
-    let m = fs::symlink_metadata(path).map_err(fail)?;
+    reject_link(&fs::symlink_metadata(path).map_err(fail)?)
+}
+fn reject_link(m: &fs::Metadata) -> Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -74,8 +76,17 @@ fn inventory(root: &Path) -> Result<Vec<(PathBuf, String)>> {
 }
 fn copy_inventory(source: &Path, destination: &Path, files: &[(PathBuf, String)]) -> Result<()> {
     no_link(source)?;
-    if destination.exists() {
-        no_link(destination)?;
+    // Validate the full destination tree before any restore can follow a
+    // directory link left by the installer or partially overwrite the install.
+    for (rel, _) in files {
+        for path in destination.join(rel).ancestors() {
+            match fs::symlink_metadata(path) {
+                Ok(metadata) => reject_link(&metadata)?,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(fail(error)),
+            }
+            if path == destination { break; }
+        }
     }
     for (rel, expected) in files {
         let src = source.join(rel);
@@ -193,8 +204,23 @@ fn transaction(root: &Path, plan: &Value, host: &mut impl Host) -> Result<()> {
             return Err(code);
         }
         if changed {
-            host.stop_new(plan)?;
-            copy_inventory(&backup, &install, &files)?;
+            if let Err(error) = host.stop_new(plan) {
+                let (phase, detail) = if error == "rollback_deferred_memo_in_use" {
+                    ("rollback_deferred", "memo_in_use")
+                } else {
+                    ("rollback_stop_failed", error.as_str())
+                };
+                let _ = state(root, version, phase, detail);
+                return Err(error);
+            }
+            let restored = inventory(&backup).and_then(|items| {
+                if items != files { return Err("backup_changed".into()); }
+                copy_inventory(&backup, &install, &files)
+            });
+            if let Err(error) = restored {
+                let _ = state(root, version, "rollback_restore_failed", &error);
+                return Err(error);
+            }
             if let Some(parent) = root.parent() {
                 let _ = write(
                     &parent.join("failed-version.json"),
@@ -439,12 +465,6 @@ mod native {
         }
         fn stop_new(&mut self, plan: &Value) -> Result<()> {
             if !crate::automatic_update::memo_idle(&path(plan, "memoState")?) {
-                state(
-                    &self.root,
-                    text(plan, "version")?,
-                    "rollback_deferred",
-                    "memo_in_use",
-                )?;
                 return Err("rollback_deferred_memo_in_use".into());
             }
             fs::write(path(plan, "marker")?, "update_rollback").map_err(fail)?;
@@ -458,6 +478,9 @@ mod native {
                 for bridge in bridges {
                     bridge.stop()?;
                 }
+            }
+            if crate::startup_identity::installed_application_running()? {
+                return Err("updated_application_still_running".into());
             }
             Ok(())
         }
@@ -571,6 +594,10 @@ mod tests {
         start_fails: bool,
         installer_still_running: bool,
         stop_error: Option<&'static str>,
+        backup_to_corrupt: Option<PathBuf>,
+        lock_destination: bool,
+        #[cfg(windows)]
+        destination_handle: Option<fs::File>,
         installed: bool,
         started: bool,
         restored: bool,
@@ -592,6 +619,12 @@ mod tests {
             fs::copy(package, install.join("daybridge.exe")).unwrap();
             fs::write(install.join("bridge-runtime/node.exe"), b"new runtime").unwrap();
             fs::remove_file(install.join("uninstall.exe")).unwrap();
+            #[cfg(windows)]
+            if self.lock_destination {
+                use std::os::windows::fs::OpenOptionsExt;
+                self.destination_handle = Some(fs::OpenOptions::new()
+                    .read(true).share_mode(0).open(install.join("bridge-runtime/node.exe")).unwrap());
+            }
             if self.package_fails {
                 Err("installer_failed".into())
             } else {
@@ -608,6 +641,9 @@ mod tests {
             }
         }
         fn stop_new(&mut self, _: &Value) -> Result<()> {
+            if let Some(path) = &self.backup_to_corrupt {
+                fs::write(path, b"corrupt backup").unwrap();
+            }
             self.stop_error.map_or(Ok(()), |code| Err(code.into()))
         }
         fn installer_running(&mut self) -> bool {
@@ -630,8 +666,11 @@ mod tests {
             ("readiness-failure", Err("new_app_exited"), Some("rolled_back")),
             ("tampered-package", Err("payload_changed"), None),
             ("installer-running", Err("installer_failed"), Some("installer_still_running")),
-            ("new-app-in-use", Err("rollback_deferred_memo_in_use"), Some("failed")),
-            ("new-app-stop-denied", Err("owned_process_stop_failed"), Some("failed")),
+            ("new-app-in-use", Err("rollback_deferred_memo_in_use"), Some("rollback_deferred")),
+            ("new-app-stop-denied", Err("owned_process_stop_failed"), Some("rollback_stop_failed")),
+            ("corrupt-backup", Err("backup_changed"), Some("rollback_restore_failed")),
+            #[cfg(windows)]
+            ("locked-destination", Err("update_io_failed"), Some("rollback_restore_failed")),
         ] {
             let fixture = std::env::temp_dir().join(format!(
                 "daybridge-update-transaction-{}-{case}",
@@ -664,13 +703,17 @@ mod tests {
             let pointer_hash = hash(&pointer).unwrap();
             let mut host = FakeHost {
                 package_fails: matches!(case, "partial-install" | "installer-running"),
-                start_fails: matches!(case, "readiness-failure" | "new-app-in-use" | "new-app-stop-denied"),
+                start_fails: matches!(case, "readiness-failure" | "new-app-in-use" | "new-app-stop-denied" | "corrupt-backup" | "locked-destination"),
                 installer_still_running: case == "installer-running",
                 stop_error: match case {
                     "new-app-in-use" => Some("rollback_deferred_memo_in_use"),
                     "new-app-stop-denied" => Some("owned_process_stop_failed"),
                     _ => None,
                 },
+                backup_to_corrupt: (case == "corrupt-backup").then(|| root.join("previous-program/uninstall.exe")),
+                lock_destination: case == "locked-destination",
+                #[cfg(windows)]
+                destination_handle: None,
                 installed: false,
                 started: false,
                 restored: false,
@@ -687,7 +730,12 @@ mod tests {
             if let Some(phase) = phase {
                 assert_eq!(read_json(&root.join("result.json")).unwrap()["phase"], phase, "{case}");
             }
-            if host.installer_still_running || host.stop_error.is_some() {
+            #[cfg(windows)]
+            if host.lock_destination {
+                assert!(fs::read(install.join("bridge-runtime/node.exe")).is_err());
+                drop(host.destination_handle.take().unwrap());
+            }
+            if host.installer_still_running || host.stop_error.is_some() || host.backup_to_corrupt.is_some() || host.lock_destination {
                 assert_eq!(fs::read(&exe).unwrap(), b"new executable", "{case}");
                 assert_eq!(fs::read(install.join("bridge-runtime/node.exe")).unwrap(), b"new runtime", "{case}");
                 if host.installer_still_running {
@@ -706,6 +754,32 @@ mod tests {
     #[test]
     fn invalid_signatures_are_never_accepted() {
         assert!(verify_package(b"not signed", "invalid").is_err());
+    }
+    #[cfg(windows)]
+    #[test]
+    fn copy_inventory_refuses_a_destination_parent_junction_before_copying_any_file() {
+        let root = std::env::temp_dir().join(format!("daybridge-rollback-junction-{}", std::process::id()));
+        let backup = root.join("backup");
+        let install = root.join("install");
+        let other = root.join("separate-data");
+        fs::create_dir_all(backup.join("runtime")).unwrap();
+        fs::create_dir_all(&install).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        fs::write(backup.join("app.exe"), b"previous executable").unwrap();
+        fs::write(backup.join("runtime/node.exe"), b"previous bridge").unwrap();
+        fs::write(install.join("app.exe"), b"current executable").unwrap();
+        fs::write(other.join("node.exe"), b"separate file").unwrap();
+
+        let junction = install.join("runtime");
+        let link = Command::new("cmd.exe").args(["/d", "/c", "mklink", "/J"])
+            .arg(&junction).arg(&other).output().unwrap();
+        assert!(link.status.success(), "{}", String::from_utf8_lossy(&link.stderr));
+        let result = copy_inventory(&backup, &install, &inventory(&backup).unwrap());
+        fs::remove_dir(&junction).unwrap();
+        assert_eq!(result, Err("reparse_point".into()));
+        assert_eq!(fs::read(install.join("app.exe")).unwrap(), b"current executable");
+        assert_eq!(fs::read(other.join("node.exe")).unwrap(), b"separate file");
+        fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn nsis_update_args_include_update_flag_before_destination() {

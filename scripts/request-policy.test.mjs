@@ -74,18 +74,21 @@ test("policy binds Host to the current loopback port and preserves supported ori
 
 test("HTTP Host rejection and chunked body limit protect fixture state", async () => {
   const f = await startFixtureBridge();
-  async function raw(headers, chunks) {
+  async function raw(headers, chunks, endRequest = true) {
     return await new Promise((resolve, reject) => {
       const request = httpRequest(f.baseUrl + "/api/quests/manual", { method: "POST", headers, timeout: 5000 }, (response) => {
         const data = [];
         response.on("data", (chunk) => data.push(chunk));
-        response.on("end", () => resolve({ status: response.statusCode, body: JSON.parse(Buffer.concat(data).toString()) }));
+        response.on("end", () => {
+          resolve({ status: response.statusCode, headers: response.headers, body: JSON.parse(Buffer.concat(data).toString()) });
+          request.destroy();
+        });
         response.on("error", reject);
       });
       request.on("error", reject);
       request.on("timeout", () => request.destroy(new Error("request timeout")));
       for (const chunk of chunks) request.write(chunk);
-      request.end();
+      if (endRequest) request.end();
     });
   }
   try {
@@ -93,8 +96,9 @@ test("HTTP Host rejection and chunked body limit protect fixture state", async (
     const host = await raw({ Host: "rebinding.example", "Content-Type": "application/json" }, ['{}']);
     assert.equal(host.status, 403);
     assert.equal(host.body.code, "untrusted_host");
-    const large = await raw({ "Content-Type": "application/json", "Transfer-Encoding": "chunked" }, ['{"title":"', "x".repeat(65536), "x".repeat(65536), '"}']);
+    const large = await raw({ "Content-Type": "application/json", "Transfer-Encoding": "chunked" }, ['{"title":"', "x".repeat(65536), "x".repeat(65536)], false);
     assert.equal(large.status, 413);
+    assert.equal(large.headers.connection, "close");
     assert.equal(large.body.code, "body_too_large");
     assert.deepEqual(await stateFiles(f.dataDir), before);
   } finally { await f.close(); }

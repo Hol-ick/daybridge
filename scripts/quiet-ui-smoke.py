@@ -5,15 +5,23 @@ from playwright.sync_api import sync_playwright, expect
 
 out=Path('test-artifacts/quiet-ui');out.mkdir(parents=True,exist_ok=True)
 Path('test-artifacts/quiet-settings.html').write_text('<!doctype html><html lang="ko"><meta charset="UTF-8"><div id="root"></div><script type="module" src="/test-artifacts/quiet-settings.jsx"></script></html>',encoding='utf-8')
-Path('test-artifacts/quiet-settings.jsx').write_text('''import React from 'react';import{createRoot}from'react-dom/client';
+Path('test-artifacts/quiet-settings.jsx').write_text('''import React from 'react';import{createRoot}from'react-dom/client';import{flushSync}from'react-dom';
 import '/src/todometer/styles/variables.css';import '/src/todometer/index.css';import '/src/appearance/theme.css';
 import {initializeAppearance,useAppearance,setAppearance}from'/src/appearance/theme-store.js';
 import {OverlaySettingsModal}from'/src/schedule/NowFocusOverlay.jsx';import {DEFAULT_MEALS}from'/src/schedule/settings-contract.js';
 import WindowChrome from '/src/appearance/WindowChrome.jsx';
+import ScheduleDashboard from '/src/schedule/ScheduleDashboard.jsx';
 initializeAppearance();document.body.dataset.surface='dashboard';window.fixture={saved:[],refresh:0};
 function Host(){const appearance=useAppearance();const [settings,update]=React.useState({timeConfigured:false,dayStart:'',dayEnd:'',bufferMinutes:10,meals:{breakfast:{...DEFAULT_MEALS.breakfast,enabled:false},lunch:{...DEFAULT_MEALS.lunch,enabled:true},dinner:{...DEFAULT_MEALS.dinner,enabled:false}}});const [routines,setRoutines]=React.useState([{id:'one',title:'메일 확인',enabled:true,estimateMinutes:25,days:[0,1,2,3,4,5,6]}]);
 return <><WindowChrome/><OverlaySettingsModal showCloseButton={false} appearance={appearance}onAppearanceChange={setAppearance}scheduleSettings={settings}onScheduleSettingsChange={update}dailyDefaults={routines}onDailyDefaultsChange={setRoutines}storageDirectory='fixture-data' onSubmit={e=>{e.preventDefault();window.fixture.saved.push({settings,routines,privateMode:new FormData(e.currentTarget).get('privateOverlay')==='on'});}}onRefreshWidget={()=>window.fixture.refresh++}/></>;}
-createRoot(document.getElementById('root')).render(<Host/>);
+function Lifecycle(){
+  const [generation,setGeneration]=React.useState(0);
+  window.fixture.replaceModal=()=>flushSync(()=>setGeneration(value=>value+1));
+  return <OverlaySettingsModal key={generation} onClose={()=>window.fixture.closed=(window.fixture.closed||0)+1}
+    onSubmit={()=>new Promise((resolve,reject)=>{window.fixture.saved.push(generation);window.fixture.finish=()=>reject(new Error('fixture save failed'));})}/>;
+}
+const legacySchedule={mode:'todo',blocks:[null,{}, {id:'one',type:'focus',title:'정상 카드',status:'planned'}]};
+createRoot(document.getElementById('root')).render(location.search==='?legacy' ? <ScheduleDashboard schedule={legacySchedule}/> : location.search ? <Lifecycle/> : <Host/>);
 ''',encoding='utf-8')
 results=[]
 with sync_playwright() as p:
@@ -75,6 +83,30 @@ with sync_playwright() as p:
         assert not errors,errors
         results.append({'width':width,'palette':palette,'controlledInputs':True,'hiddenMealPreserved':True,'privacyAcrossTabs':True,'footer36':True,'pageErrors':0})
         ctx.close()
+    ctx=browser.new_context(viewport={'width':660,'height':760},reduced_motion='reduce')
+    ctx.route('http://127.0.0.1:39393/**',lambda route:route.abort())
+    page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+    page.goto('http://127.0.0.1:5187/test-artifacts/quiet-settings.html?lifecycle')
+    save=page.get_by_role('button',name='저장',exact=True)
+    expect(save).to_be_enabled()
+    page.locator('form').evaluate('form=>{form.requestSubmit();form.requestSubmit();}')
+    assert page.evaluate('fixture.saved.length')==1
+    expect(save).to_be_disabled()
+    page.evaluate('fixture.finish()')
+    expect(save).to_be_enabled()
+    expect(page.get_by_role('alert')).to_have_text('설정을 저장하지 못했어요')
+    page.screenshot(path=str(out/'settings-save-error-660.png'))
+    close=page.get_by_role('button',name='설정 닫기',exact=True)
+    close.evaluate('button=>{button.click();window.fixture.replaceModal();}')
+    assert page.evaluate('new Promise(resolve=>setTimeout(()=>resolve(fixture.closed||0),220))')==0
+    close.click()
+    page.wait_for_function('fixture.closed===1')
+    assert not errors,errors
+    page.goto('http://127.0.0.1:5187/test-artifacts/quiet-settings.html?legacy')
+    expect(page.get_by_text('정상 카드',exact=True)).to_be_visible()
+    page.screenshot(path=str(out/'legacy-dashboard-660.png'))
+    assert not errors,errors
+    ctx.close()
     browser.close()
 (out/'result.json').write_text(json.dumps({'passed':True,'scenarios':results,'nativeVerified':False},ensure_ascii=False,indent=2),encoding='utf-8')
-print('Quiet UI: six settings layouts and edit/save/keyboard flows passed')
+print('Quiet UI: six settings layouts, edit/save/keyboard, modal reentry and legacy dashboard passed')

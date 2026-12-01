@@ -508,7 +508,7 @@ export default function ScheduleSurface() {
   const displayedSchedule = useMemo(() => {
     const previousDay = schedule && schedule.date < activityDate;
     if (!schedule || !previousDay && !Object.keys(optimisticStatuses).length) return schedule;
-    return { ...schedule, blocks: schedule.blocks.map(block => optimisticStatuses[block.id]
+    return { ...schedule, blocks: schedule.blocks.filter(block => block?.id).map(block => optimisticStatuses[block.id]
       ? { ...block, status: optimisticStatuses[block.id] } : block)
       .filter(block => !previousDay || block.status !== "completed") };
   }, [schedule, optimisticStatuses, activityDate]);

@@ -5,7 +5,9 @@ import {mkdtemp,mkdir,readFile,writeFile,rm,access} from 'node:fs/promises';
 import {syncBuiltinESMExports} from 'node:module';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {spawnSync} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
+import {once} from 'node:events';
+import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 import {bootstrapContext} from './bridge/bootstrap-context.mjs';
 import {startFixtureBridge} from './test-support/fixture-bridge.mjs';
@@ -43,6 +45,50 @@ test('bootstrap distinguishes a late native pointer from a denied read', async (
   assert.equal(boot(native).dataDir, selected);
   assert.equal(await readFile(pointer, 'utf8'), bytes);
   await assert.rejects(access(fallback), {code: 'ENOENT'});
+});
+
+test('a Windows process locks the native pointer without triggering a fallback', {
+  skip: process.platform !== 'win32',
+}, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'daybridge-context-windows-lock-'));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const pointer = join(root, 'pointer.json');
+  const selected = join(root, 'selected');
+  const fallback = join(root, 'fallback');
+  const bytes = JSON.stringify({dataDirectory: selected});
+  await writeFile(pointer, bytes);
+  const worker = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
+    $ErrorActionPreference = 'Stop'
+    $file = [IO.File]::Open($env:DAYBRIDGE_TEST_LOCK_PATH, 'Open', 'Read', 'None')
+    try { [Console]::WriteLine('locked'); $null = [Console]::ReadLine() }
+    finally { $file.Dispose() }
+  `], {
+    windowsHide: true,
+    env: {...process.env, DAYBRIDGE_TEST_LOCK_PATH: pointer},
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let stderr = '';
+  worker.stderr.on('data', chunk => { stderr += chunk.toString(); });
+  const closed = new Promise(resolve => worker.once('close', resolve));
+  const output = createInterface({input: worker.stdout});
+  const boot = () => bootstrapContext({appData: root, env: {
+    DAYBRIDGE_LOCATION_PATH: pointer, DAYBRIDGE_DATA_DIR: fallback, DAYBRIDGE_EXPECTED_DATA_DIR: selected,
+  }});
+  try {
+    const first = await Promise.race([
+      once(output, 'line', {signal: AbortSignal.timeout(5000)}).then(([line]) => line),
+      closed.then(code => { throw new Error(`Fixture lock process exited (${code}): ${stderr}`); }),
+    ]);
+    assert.equal(first, 'locked');
+    assert.throws(boot, {code: 'storage_read_failed'});
+    await assert.rejects(access(fallback), {code: 'ENOENT'});
+  } finally {
+    worker.stdin.end();
+    output.close();
+    assert.equal(await closed, 0, stderr);
+  }
+  assert.equal(boot().dataDir, selected);
+  assert.equal(await readFile(pointer, 'utf8'), bytes);
 });
 
 test('local health stays ready while the handoff root is starting and observes it later', async (t) => {

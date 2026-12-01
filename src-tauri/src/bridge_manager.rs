@@ -1,7 +1,7 @@
 use serde_json::json;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -31,11 +31,7 @@ pub fn bridge_is_reachable() -> bool {
     let Some(parent) = exe.parent() else {
         return false;
     };
-    let runtime = if cfg!(debug_assertions) {
-        parent.join("bridge-runtime")
-    } else {
-        local.join("Programs/Daybridge/bridge-runtime")
-    };
+    let runtime = parent.join("bridge-runtime");
     if !runtime.exists() && cfg!(debug_assertions) {
         return bridge_health::bridge_is_reachable_at(bridge_endpoint());
     }
@@ -48,14 +44,16 @@ pub fn bridge_is_reachable() -> bool {
 #[cfg(windows)]
 fn stop_existing_local_bridge(
     app: &tauri::AppHandle,
+    node: &std::path::Path,
     script: &std::path::Path,
 ) -> Result<usize, String> {
     let command_text = r#"
 $ErrorActionPreference = 'Stop'
 $target = $env:DAYBRIDGE_LOCAL_BRIDGE_SCRIPT
-$listenerPids = @(Get-NetTCPConnection -LocalPort $env:DAYBRIDGE_LOCAL_BRIDGE_PORT -State Listen -ErrorAction Stop | Select-Object -ExpandProperty OwningProcess -Unique)
+$node = $env:DAYBRIDGE_LOCAL_BRIDGE_NODE
+$listenerPids = @(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $env:DAYBRIDGE_LOCAL_BRIDGE_PORT -State Listen -ErrorAction Stop | Select-Object -ExpandProperty OwningProcess -Unique)
 $matches = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object {
-  $listenerPids -contains $_.ProcessId -and $_.CommandLine -and $_.CommandLine.IndexOf($target, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
+  $listenerPids -contains $_.ProcessId -and $_.ExecutablePath -eq $node -and $_.CommandLine -and $_.CommandLine.IndexOf($target, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
 })
 foreach ($match in $matches) { Stop-Process -Id $match.ProcessId -Force }
 $matches.Count
@@ -66,10 +64,10 @@ $matches.Count
         .arg("-NonInteractive")
         .arg("-Command")
         .arg(command_text)
+        .env("DAYBRIDGE_LOCAL_BRIDGE_NODE", node)
         .env("DAYBRIDGE_LOCAL_BRIDGE_SCRIPT", script)
         .env("DAYBRIDGE_LOCAL_BRIDGE_PORT", LOCAL_BRIDGE_PORT.to_string())
-        .stdin(Stdio::null())
-        .stderr(Stdio::null());
+        .stdin(Stdio::null());
     use std::os::windows::process::CommandExt;
     command.creation_flags(0x08000000);
     let output = command
@@ -84,7 +82,7 @@ $matches.Count
     let stopped = String::from_utf8_lossy(&output.stdout)
         .trim()
         .parse::<usize>()
-        .unwrap_or(0);
+        .map_err(|_| "종료한 브리지 수를 확인할 수 없습니다.".to_string())?;
     if stopped > 0 {
         let _ = append_runtime_event(
             app,
@@ -98,6 +96,7 @@ $matches.Count
 #[cfg(not(windows))]
 fn stop_existing_local_bridge(
     _app: &tauri::AppHandle,
+    _node: &std::path::Path,
     _script: &std::path::Path,
 ) -> Result<usize, String> {
     Ok(0)
@@ -113,8 +112,8 @@ fn start_local_bridge_locked(
     app: &tauri::AppHandle,
     replace_existing: bool,
 ) -> Result<bool, String> {
-    if bridge_health::probe_bridge(bridge_endpoint()) == bridge_health::BridgeProbe::ForeignListener
-    {
+    let existing = bridge_health::probe_bridge(bridge_endpoint());
+    if existing == bridge_health::BridgeProbe::ForeignListener {
         return Err(
             "브리지 포트의 서비스가 호환되는 Daybridge인지 확인하지 못했습니다. 실행 진단을 확인해 주세요."
                 .to_string(),
@@ -126,8 +125,12 @@ fn start_local_bridge_locked(
         .map_err(|_| "앱 실행 리소스 경로를 확인할 수 없습니다.".to_string())?;
     let runtime = bridge_runtime::resolve_bridge_runtime(&resources, cfg!(debug_assertions))?;
     let script = runtime.script;
+    let local = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .ok_or("bridge_local_data_unavailable")?;
+    let context = bridge_context::Context::load(&local, &runtime.working_directory)?;
 
-    if bridge_health::probe_bridge(bridge_endpoint()) == bridge_health::BridgeProbe::Ready {
+    if existing == bridge_health::BridgeProbe::Ready {
         if !replace_existing {
             if bridge_is_reachable() {
                 return Ok(false);
@@ -142,7 +145,7 @@ fn start_local_bridge_locked(
                     .into(),
             );
         }
-        let stopped = stop_existing_local_bridge(app, &script)?;
+        let stopped = stop_existing_local_bridge(app, &runtime.node, &script)?;
         if stopped == 0 {
             let _ = append_runtime_event(
                 app,
@@ -179,10 +182,6 @@ fn start_local_bridge_locked(
     }
 
     let mut command = Command::new(&runtime.node);
-    let local = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .ok_or("bridge_local_data_unavailable")?;
-    let context = bridge_context::Context::load(&local, &runtime.working_directory)?;
     command
         .arg(&script)
         .env("DAYBRIDGE_LOCATION_PATH", &context.pointer)
@@ -238,25 +237,53 @@ fn start_local_bridge_locked(
         });
     }
 
-    for _ in 0..20 {
-        if bridge_is_reachable() {
-            let _ = append_runtime_event(
-                app,
-                "bridge_autostart_ready",
-                &json!({ "port": LOCAL_BRIDGE_PORT }).to_string(),
-            );
-            return Ok(true);
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-
-    let error = format!("로컬 브리지가 {LOCAL_BRIDGE_PORT} 포트에서 준비되지 않았습니다.");
+    let (event, result) = match wait_for_spawned_bridge(&mut child, bridge_is_reachable, Duration::from_secs(8)) {
+        Ok(true) => ("bridge_autostart_ready", Ok(true)),
+        Ok(false) => (
+            "bridge_autostart_timeout",
+            Err(format!("로컬 브리지가 {LOCAL_BRIDGE_PORT} 포트에서 준비되지 않았습니다.")),
+        ),
+        Err(error) => ("bridge_autostart_error", Err(error)),
+    };
     let _ = append_runtime_event(
         app,
-        "bridge_autostart_timeout",
-        &json!({ "error": error, "port": LOCAL_BRIDGE_PORT }).to_string(),
+        event,
+        &json!({ "error": result.as_ref().err(), "port": LOCAL_BRIDGE_PORT }).to_string(),
     );
-    Err(error)
+    #[cfg(not(windows))]
+    if result.is_ok() {
+        thread::spawn(move || { let _ = child.wait(); });
+    }
+    result
+}
+
+fn wait_for_spawned_bridge(
+    child: &mut Child,
+    mut ready: impl FnMut() -> bool,
+    timeout: Duration,
+) -> Result<bool, String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let reachable = ready();
+        if let Some(status) = child.try_wait().map_err(|error| format!("브리지 상태 확인 실패: {error}"))? {
+            return Err(format!("로컬 브리지가 준비되기 전에 종료됐습니다: {status}"));
+        }
+        if reachable {
+            return Ok(true);
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        thread::sleep(remaining.min(Duration::from_millis(50)));
+    }
+    if let Err(error) = child.kill() {
+        if !child.try_wait().is_ok_and(|status| status.is_some()) {
+            return Err(format!("시간이 초과된 브리지를 종료할 수 없습니다: {error}"));
+        }
+    }
+    child.wait().map_err(|error| format!("브리지 종료 확인 실패: {error}"))?;
+    Ok(false)
 }
 
 #[tauri::command]
@@ -315,4 +342,34 @@ pub fn start_local_bridge_watchdog(app: tauri::AppHandle) {
             );
         }
     });
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timed_out_child_is_reaped_before_recovery_can_spawn_again() {
+        let mut child = Command::new("findstr.exe")
+            .arg(".")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        assert!(child.try_wait().unwrap().is_none());
+        let result = wait_for_spawned_bridge(&mut child, || false, Duration::ZERO);
+        assert_eq!(result, Ok(false));
+        assert!(child.try_wait().unwrap().is_some());
+    }
+
+    #[test]
+    fn a_ready_probe_cannot_accept_a_child_that_already_exited() {
+        let mut child = Command::new("cmd.exe")
+            .args(["/d", "/c", "exit 7"])
+            .spawn()
+            .unwrap();
+        assert_eq!(child.wait().unwrap().code(), Some(7));
+        let result = wait_for_spawned_bridge(&mut child, || true, Duration::ZERO);
+        assert!(result.unwrap_err().contains("준비되기 전에 종료"));
+    }
 }

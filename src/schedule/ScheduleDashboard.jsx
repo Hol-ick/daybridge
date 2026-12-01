@@ -1,18 +1,12 @@
 import styles from "./ScheduleDashboard.module.css";
 import ManualTaskForm from "./ManualTaskForm.jsx";
+import { asDate, getScheduleBlocks, scheduleBlockKind as blockKind } from "./overlayHelpers.js";
 
 const TIME_FORMATTER = new Intl.DateTimeFormat("ko-KR", {
   hour: "numeric",
   minute: "2-digit",
   hour12: false,
 });
-
-/** @param {Date | string | number | undefined} value */
-function asDate(value) {
-  if (!value) return null;
-  const date = value instanceof Date ? value : new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date;
-}
 
 /** @param {Date | string | number | undefined} value */
 function formatTime(value) {
@@ -23,31 +17,6 @@ function formatTime(value) {
 /** @param {import("./ui-types").NowFocus | null | undefined} nowFocus */
 function getFocusBlock(nowFocus) {
   return nowFocus?.block ?? nowFocus?.focusBlock ?? nowFocus ?? null;
-}
-
-/** @param {import("./ui-types").UiSchedule | null | undefined} schedule */
-function normalizeBlocks(schedule) {
-  const direct = schedule?.blocks ?? schedule?.timeline ?? [];
-  const focus = schedule?.focusBlocks ?? [];
-  const busy = schedule?.busyBlocks ?? [];
-  const buffer = schedule?.bufferBlocks ?? [];
-  const blocks = direct.length ? direct : [...busy, ...focus, ...buffer];
-
-  const listMode = schedule?.mode === "todo" || schedule?.timeConfigured === false;
-  return [...blocks].filter((block) => !block?.hidden && blockKind(block) !== "buffer").sort((left, right) => {
-    if (listMode) return (left.order ?? 0) - (right.order ?? 0);
-    const leftTime = asDate(left.startAt ?? left.start)?.getTime() ?? 0;
-    const rightTime = asDate(right.startAt ?? right.start)?.getTime() ?? 0;
-    return leftTime - rightTime;
-  });
-}
-
-/** @param {Partial<import("./ui-types").UiBlock> | null | undefined} block */
-function blockKind(block) {
-  const kind = block?.kind ?? block?.type ?? block?.blockType;
-  if (kind === "busy" || kind === "calendar") return "busy";
-  if (kind === "buffer" || kind === "break") return "buffer";
-  return "focus";
 }
 
 /** @param {Partial<import("./ui-types").UiBlock> | null | undefined} block */
@@ -152,7 +121,7 @@ export default function ScheduleDashboard({
   const focusTitle = listMode ? "오늘 할 일을 하나씩 진행하세요" : focusKind === "busy" ? "일정 중" : focus?.displayTitle ?? focus?.scheduleTitle ?? focus?.questTitle ?? focus?.taskTitle ?? focus?.title ?? "다음 집중 시간 준비 중";
   const focusStart = formatTime(focus?.startAt ?? focus?.start ?? focus?.startTime);
   const focusEnd = formatTime(focus?.endAt ?? focus?.end ?? focus?.endTime);
-  const blocks = normalizeBlocks(schedule);
+  const blocks = getScheduleBlocks(schedule);
   const unscheduledCount = getUnscheduledCount(schedule);
   const scheduleLabel = listMode ? "오늘 할 일" : schedule?.label ?? schedule?.dateLabel ?? "오늘 시간표";
   const coverageState = calendarConnection?.state ?? (typeof calendarCoverage === "object" ? calendarCoverage.state : calendarCoverage) ?? "unknown";

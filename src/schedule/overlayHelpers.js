@@ -2,7 +2,7 @@ import { OVERLAY_COLLAPSED_HEIGHT, OVERLAY_EXPANDED_HEIGHT } from "../desktopWin
 
 /** @param {Date | string | number | undefined} value */
 export function asDate(value) {
-  if (!value) return null;
+  if (value == null || value === "") return null;
   const date = value instanceof Date ? value : new Date(value);
   return Number.isNaN(date.getTime()) ? null : date;
 }
@@ -43,7 +43,7 @@ export function getScheduleBlocks(schedule) {
   const buffer = schedule?.bufferBlocks ?? [];
   const blocks = direct.length ? direct : [...busy, ...focus, ...buffer];
   const listMode = schedule?.mode === "todo" || schedule?.timeConfigured === false;
-  return [...blocks].filter((block) => !block?.hidden && scheduleBlockKind(block) !== "buffer").sort((left, right) => {
+  return blocks.filter((block) => typeof block?.id === "string" && block.id.length > 0 && !block.hidden && scheduleBlockKind(block) !== "buffer").sort((left, right) => {
     if (listMode) return (left.order ?? 0) - (right.order ?? 0);
     const leftTime = asDate(left.startAt ?? left.start)?.getTime() ?? 0;
     const rightTime = asDate(right.startAt ?? right.start)?.getTime() ?? 0;
@@ -89,7 +89,7 @@ export function expandedOverlayHeight(blockCount, taskOpen = false) {
 
 /** @param {string | undefined} status */
 export function blockStatusLabel(status) {
-  return BLOCK_STATUS_LABELS[status || "planned"] || BLOCK_STATUS_LABELS.planned;
+  return status && Object.hasOwn(BLOCK_STATUS_LABELS, status) ? BLOCK_STATUS_LABELS[status] : BLOCK_STATUS_LABELS.planned;
 }
 
 /** @param {string | undefined} status */

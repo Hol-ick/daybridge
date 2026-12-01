@@ -9,8 +9,11 @@ pub struct Context {
 }
 
 fn same(left: &str, right: &Path) -> bool {
-    let normalize = |text: &str| text.trim_start_matches(r"\\?\").replace('/', "\\").to_lowercase();
-    normalize(left) == normalize(&right.to_string_lossy())
+    let normalize = |path: &Path| {
+        super::bridge_runtime::node_path(path).to_string_lossy()
+            .trim_start_matches(r"\\?\").replace('/', "\\").to_lowercase()
+    };
+    normalize(Path::new(left)) == normalize(right)
 }
 
 impl Context {
@@ -69,5 +72,30 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&path).unwrap(),bytes);
         }
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn pointer_sharing_violation_does_not_select_the_default_store() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = std::env::temp_dir().join(format!("daybridge-context-share-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Daybridge")).unwrap();
+        let pointer = root.join("Daybridge/storage-location.json");
+        let selected = root.join("selected");
+        let bytes = json!({"dataDirectory": selected}).to_string();
+        std::fs::write(&pointer, &bytes).unwrap();
+        let exclusive = std::fs::OpenOptions::new().read(true).share_mode(0).open(&pointer).unwrap();
+        assert!(matches!(Context::load(&root, &root), Err(code) if code == "bridge_pointer_unreadable"));
+        drop(exclusive);
+        assert_eq!(Context::load(&root, &root).unwrap().data, selected);
+        assert_eq!(std::fs::read_to_string(pointer).unwrap(), bytes);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn health_accepts_the_same_unc_share_in_win32_and_verbatim_forms() {
+        assert!(same(r"\\server\share\data", Path::new(r"\\?\UNC\SERVER\share\data")));
+        assert!(!same(r"\\server\other\data", Path::new(r"\\?\UNC\SERVER\share\data")));
     }
 }

@@ -875,7 +875,11 @@ const server = createServer(async (request, response) => {
   const origin = request.headers.origin;
   const policy = validateRequest({ method: request.method, host: request.headers.host, origin, contentType: request.headers["content-type"], port: server.address().port });
   if (!policy.ok) { send(response, policy.status, { error: policy.code, code: policy.code }, origin); return; }
-  if (Number(request.headers["content-length"]) > 128 * 1024) { send(response, 413, { error: "body_too_large", code: "body_too_large" }, origin); return; }
+  if (Number(request.headers["content-length"]) > 128 * 1024) {
+    response.setHeader("Connection", "close");
+    send(response, 413, { error: "body_too_large", code: "body_too_large" }, origin);
+    return;
+  }
   if (request.method === "OPTIONS") { send(response, 204, {}, origin); return; }
   let url;
   let timing;
@@ -884,8 +888,9 @@ const server = createServer(async (request, response) => {
     try { url = new URL(request.url, "http://127.0.0.1:" + server.address().port); }
     catch { throw new RequestError(400, "invalid_url", "Request URL is invalid."); }
     timing = requestTiming({ method: request.method, path: url.pathname, log: logRuntimeEvent });
-    if (!["/api/health", "/api/storage-location", "/api/runtime-events", "/api/calendar/status", "/api/calendar/connect", "/api/calendar/oauth/callback"].includes(url.pathname)) releaseInteractive = foreground.enter();
     const body = ["POST", "PUT"].includes(request.method) ? await readRequestBody(request) : undefined;
+    const diagnostic = ["/api/health", "/api/storage-location", "/api/runtime-events", "/api/calendar/status", "/api/calendar/connect", "/api/calendar/oauth/callback"].includes(url.pathname);
+    if (!diagnostic) releaseInteractive = foreground.enter();
     // Connection metadata can wait on a remote profile. Never discover it while
     // holding the local state gate needed by a user's status click.
     const boardConfig = request.method === "GET" && url.pathname === "/api/board" ? await loadConfig() : null;
@@ -904,7 +909,6 @@ const server = createServer(async (request, response) => {
         throw error;
       }
     };
-    const diagnostic = ["/api/health", "/api/storage-location", "/api/runtime-events", "/api/calendar/status", "/api/calendar/connect", "/api/calendar/oauth/callback"].includes(url.pathname);
     if (!diagnostic) {
       const current = bootstrapContext({appData:APP_DATA, env:{...process.env,DAYBRIDGE_EXPECTED_DATA_DIR:undefined}});
       if (current.dataDir.toLowerCase() !== DATA_DIR.toLowerCase()) {
@@ -955,6 +959,8 @@ const server = createServer(async (request, response) => {
     response.end(buffered.payload);
     if (!diagnostic && ["POST", "PUT"].includes(request.method)) maintenance.schedule();
   } catch (error) {
+    if (response.destroyed) return;
+    if (error instanceof RequestError && error.status === 413) response.setHeader("Connection", "close");
     if (error.httpResponse) {
       response.writeHead(error.httpResponse.status, error.httpResponse.headers);
       response.end(error.httpResponse.payload);
