@@ -128,7 +128,7 @@ pub fn surface_ready(app: &tauri::AppHandle, surface: &str) {
     if bit==0 { return; }
     let bits = SURFACES.fetch_or(bit, Ordering::AcqRel) | bit;
     let required=app.config().app.windows.iter().filter(|window|window.create).fold(0,|bits,window|bits|surface_bit(&window.label));
-    if !startup_ready(bits,required) || !super::bridge_is_reachable() {
+    if !startup_ready(bits,required) || !crate::bridge_manager::bridge_is_reachable() {
         return;
     }
     let Some(path) = std::env::var_os("DAYBRIDGE_UPDATE_PLAN").map(PathBuf::from) else {

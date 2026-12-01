@@ -1,117 +1,21 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { closeOverlaySettingsModal, openDaybridgeDataDirectory, openOverlaySettingsModal, OVERLAY_COLLAPSED_HEIGHT, OVERLAY_EXPANDED_HEIGHT, setOverlayInteractionRegion, startOverlayDrag } from "../desktopWindow.js";
+import { closeOverlaySettingsModal, openOverlaySettingsModal, OVERLAY_COLLAPSED_HEIGHT, OVERLAY_EXPANDED_HEIGHT, setOverlayInteractionRegion, startOverlayDrag } from "../desktopWindow.js";
 import { getWorkdayCountdown } from "./workday-clock.js";
 import styles from "./NowFocusOverlay.module.css";
 import ManualTaskForm from "./ManualTaskForm.jsx";
-import DailyDefaultsEditor from "./DailyDefaultsEditor.jsx";
-import { DEFAULT_MEALS } from "./settings-contract.js";
 import { recordRuntimeEvent } from "../runtime-log.js";
-import CloseButton from "../appearance/CloseButton.jsx";
-import PalettePicker from "../appearance/PalettePicker.jsx";
-import { loadRecoveryPreferences } from "../overlay-recovery/preferences.mjs";
-
-/** @param {Date | string | number | undefined} value */
-function asDate(value) {
-  if (!value) return null;
-  const date = value instanceof Date ? value : new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
-/** @param {Date | string | number | undefined} value */
-function formatTime(value) {
-  const date = asDate(value);
-  if (!date) return "";
-
-  return new Intl.DateTimeFormat("ko-KR", {
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: false,
-  }).format(date);
-}
-
-/** @param {import("./ui-types").NowFocus | null | undefined} nowFocus */
-function getFocusBlock(nowFocus) {
-  if (!nowFocus) return null;
-  if (Object.hasOwn(nowFocus, "block")) return nowFocus.block;
-  if (Object.hasOwn(nowFocus, "focusBlock")) return nowFocus.focusBlock;
-  return nowFocus;
-}
-
-/** @param {import("./ui-types").UiSchedule | null | undefined} schedule */
-function getScheduleBlocks(schedule) {
-  const direct = schedule?.blocks ?? schedule?.timeline ?? [];
-  const focus = schedule?.focusBlocks ?? [];
-  const busy = schedule?.busyBlocks ?? [];
-  const buffer = schedule?.bufferBlocks ?? [];
-  const blocks = direct.length ? direct : [...busy, ...focus, ...buffer];
-  const listMode = schedule?.mode === "todo" || schedule?.timeConfigured === false;
-  return [...blocks].filter((block) => !block?.hidden && scheduleBlockKind(block) !== "buffer").sort((left, right) => {
-    if (listMode) return (left.order ?? 0) - (right.order ?? 0);
-    const leftTime = asDate(left.startAt ?? left.start)?.getTime() ?? 0;
-    const rightTime = asDate(right.startAt ?? right.start)?.getTime() ?? 0;
-    return leftTime - rightTime;
-  });
-}
-
-/** @param {Partial<import("./ui-types").UiBlock> | null | undefined} block */
-function scheduleBlockKind(block) {
-  const kind = block?.kind ?? block?.type ?? block?.blockType;
-  if (kind === "busy" || kind === "calendar") return "busy";
-  if (kind === "buffer" || kind === "break") return "buffer";
-  return "focus";
-}
-
-/** @param {Partial<import("./ui-types").UiBlock> | null | undefined} block */
-function scheduleBlockTitle(block) {
-  const kind = scheduleBlockKind(block);
-  if (kind === "busy") return "일정 중";
-  if (kind === "buffer") return "여유 시간";
-  return block?.displayTitle ?? block?.scheduleTitle ?? block?.questTitle ?? block?.taskTitle ?? block?.title ?? "집중 작업";
-}
-
-const BLOCK_STATUS_CYCLE = ["planned", "in_progress", "completed", "deferred"];
-/** @type {Record<string, string>} */
-const BLOCK_STATUS_LABELS = {
-  planned: "미완료",
-  in_progress: "진행 중",
-  completed: "완료",
-  deferred: "보류",
-};
-
-// The cards deliberately keep a stable touch target. The native overlay can
-// therefore grow exactly around the visible list instead of reserving a large
-// empty panel for a schedule that may only contain one or two tasks.
-const OVERLAY_CARD_HEIGHT = 57;
-const OVERLAY_CARD_GAP = 6;
-const OVERLAY_PANEL_TOP_PADDING = 10;
-const OVERLAY_TOOLBAR_HEIGHT = 60;
-const OVERLAY_TOOLBAR_GAP = 6;
-// The manual form lives in the footer flow (rather than covering the list),
-// so reserve only the additional height it needs beyond the normal toolbar.
-const OVERLAY_MANUAL_FORM_EXTRA_HEIGHT = 8;
-
-/** @param {number} blockCount @param {boolean} [taskOpen] */
-function expandedOverlayHeight(blockCount, taskOpen = false) {
-  const listHeight = blockCount
-    ? blockCount * OVERLAY_CARD_HEIGHT + Math.max(0, blockCount - 1) * OVERLAY_CARD_GAP
-    : 0;
-  return Math.min(
-    OVERLAY_EXPANDED_HEIGHT,
-    OVERLAY_COLLAPSED_HEIGHT + OVERLAY_PANEL_TOP_PADDING + listHeight + OVERLAY_TOOLBAR_GAP + OVERLAY_TOOLBAR_HEIGHT
-      + (taskOpen ? OVERLAY_MANUAL_FORM_EXTRA_HEIGHT : 0),
-  );
-}
-
-/** @param {string | undefined} status */
-function blockStatusLabel(status) {
-  return BLOCK_STATUS_LABELS[status || "planned"] || BLOCK_STATUS_LABELS.planned;
-}
-
-/** @param {string | undefined} status */
-function nextBlockStatus(status) {
-  const current = BLOCK_STATUS_CYCLE.indexOf(status || "");
-  return BLOCK_STATUS_CYCLE[(current + 1 + BLOCK_STATUS_CYCLE.length) % BLOCK_STATUS_CYCLE.length];
-}
+import {
+  blockStatusLabel,
+  expandedOverlayHeight,
+  formatTime,
+  getFocusBlock,
+  getScheduleBlocks,
+  nextBlockStatus,
+  scheduleBlockKind,
+  scheduleBlockTitle,
+} from "./overlayHelpers.js";
+export { OverlaySettingsModal } from "./OverlaySettingsModal.jsx";
+import { OverlaySettingsModal } from "./OverlaySettingsModal.jsx";
 
 /** @param {import("react").HTMLAttributes<HTMLElement>} props */
 function OverlayTitle({ children, className = "", ...props }) {
@@ -212,113 +116,6 @@ function OverlayScheduleItem({ block, reporting = false, privateMode, onMove, ca
   );
 }
 
-
-/** @type {Record<import("./types").MealKey, string>} */
-const MEAL_LABELS = { breakfast: "아침", lunch: "점심", dinner: "저녁" };
-
-/** @param {import("./ui-types").SettingsProps} props */
-export function OverlaySettingsModal({ privateMode, onClose, showCloseButton = true, onSubmit, onRefreshWidget, refreshingWidget, dailyDefaults, onDailyDefaultsChange, dailyDefaultsLoading, scheduleSettings, onScheduleSettingsChange, scheduleSettingsLoading, appearance, onAppearanceChange, storageDirectory, onStorageDirectoryChange, storageDirectoryLoading, notice = "" }) {
-  /** @type {import("./ui-types").SettingsDraft} */
-  const settings = scheduleSettings || { dayStart: "", dayEnd: "", timeConfigured: false, breaks: [], meals: DEFAULT_MEALS };
-  const meals = settings.meals || { breakfast: {...DEFAULT_MEALS.breakfast, enabled: false}, lunch: {...DEFAULT_MEALS.lunch, enabled: false}, dinner: {...DEFAULT_MEALS.dinner, enabled: false} };
-  const [activeTab, setActiveTab] = useState("schedule");
-  const [privateDraft, setPrivateDraft] = useState(privateMode === true);
-  useEffect(() => setPrivateDraft(privateMode === true), [privateMode]);
-  const [recovery, setRecovery] = useState(/** @type {{enabled: boolean, delaySeconds: string} | null} */ (null));
-  const [recoveryError, setRecoveryError] = useState("");
-  useEffect(() => {
-    let alive = true;
-    void loadRecoveryPreferences().then(value => { if (alive) setRecovery({...value, delaySeconds: String(value.delaySeconds)}); })
-      .catch(error => { if (alive) setRecoveryError(String(error)); });
-    return () => { alive = false; };
-  }, []);
-  const [closing, setClosing] = useState(false);
-  const requestClose = () => { if (closing) return; setClosing(true); window.setTimeout(() => onClose?.(), 180); };
-  const updateSettings = (/** @type {Partial<import("./ui-types").SettingsDraft>} */ patch) => onScheduleSettingsChange?.({ ...settings, ...patch });
-  const updateMeal = (/** @type {import("./types").MealKey} */ key, /** @type {Partial<import("./types").Meal>} */ patch) => {
-    const nextMeals = { ...meals, [key]: { ...meals[key], ...patch } };
-    updateSettings({ meals: nextMeals, breaks: Object.values(nextMeals).filter((item) => item.enabled).map(({ start, end, label }) => ({ start, end, label })) });
-  };
-  const timeConfigured = settings.timeConfigured === true;
-  return (
-    <div className={`${styles.settingsModal} ${closing ? styles.settingsModalClosing : ""}`} role="dialog" aria-modal={showCloseButton} aria-label="위젯 설정" data-testid="now-focus-overlay-settings-modal" data-tauri-drag-region="false">
-      {notice ? <div className={styles.overlayToast} role="status" aria-live="polite" data-testid="daybridge-settings-toast">{notice}</div> : null}
-      <form className={styles.settingsForm} onSubmit={onSubmit} data-testid="now-focus-overlay-settings-sheet">
-        {recovery ? <><input type="hidden" name="overlayRecoveryEnabled" value={String(recovery.enabled)}/><input type="hidden" name="overlayRecoveryDelaySeconds" value={recovery.delaySeconds}/></> : null}
-        <header className={styles.settingsHeader} data-tauri-drag-region="true">
-          <div>
-            <strong>설정</strong>
-          </div>
-          {showCloseButton ? <CloseButton label="설정 닫기" onClick={requestClose}/> : null}
-        </header>
-        {activeTab !== "display" ? <input type="hidden" name="privateOverlay" value={privateDraft ? "on" : ""} /> : null}
-        <div className={styles.settingsLayout}>
-          <nav className={styles.settingsNav} aria-label="설정 메뉴">
-            <button type="button" className={activeTab === "schedule" ? styles.settingsNavActive : styles.settingsNavButton} aria-current={activeTab === "schedule" ? "page" : undefined} onClick={() => setActiveTab("schedule")}>시간표</button>
-            <button type="button" className={activeTab === "display" ? styles.settingsNavActive : styles.settingsNavButton} aria-current={activeTab === "display" ? "page" : undefined} onClick={() => setActiveTab("display")}>화면</button>
-            <button type="button" className={activeTab === "defaults" ? styles.settingsNavActive : styles.settingsNavButton} aria-current={activeTab === "defaults" ? "page" : undefined} onClick={() => setActiveTab("defaults")}>반복 일정</button>
-          </nav>
-          <main className={styles.settingsContent}>
-            {activeTab === "schedule" ? <>
-              <section className={styles.settingsSection} aria-label="근무 시간">
-                <label className={styles.settingsCheckbox}>
-                  <span><strong>시간표 사용</strong></span>
-                  <input className={styles.settingsToggleInput} type="checkbox" checked={timeConfigured} onChange={(event) => updateSettings({ timeConfigured: event.target.checked, dayStart: event.target.checked ? (settings.dayStart || "09:00") : "", dayEnd: event.target.checked ? (settings.dayEnd || "18:00") : "" })} />
-                  <span className={styles.settingsToggleTrack} aria-hidden="true" />
-                </label>
-                {timeConfigured ? <><div className={styles.settingsRow}>
-                  <label className={styles.settingsField}><span>출근</span><input type="time" disabled={!timeConfigured} value={settings.dayStart ?? "09:00"} onChange={(event) => updateSettings({ dayStart: event.target.value })} /></label>
-                  <label className={styles.settingsField}><span>퇴근</span><input type="time" disabled={!timeConfigured} value={settings.dayEnd ?? "18:00"} onChange={(event) => updateSettings({ dayEnd: event.target.value })} /></label>
-                </div>
-                <label className={`${styles.settingsField} ${styles.settingsInterval}`}><span>작업 사이 간격</span><span className={styles.intervalValue}><input type="number" min="0" max="30" step="1" value={settings.bufferMinutes ?? 10} onChange={(event) => updateSettings({ bufferMinutes: event.target.value })} disabled={scheduleSettingsLoading} /><span>분</span></span></label></> : null}
-              </section>
-              <section className={styles.settingsSection} aria-label="식사 시간">
-                <span className={styles.settingsSectionLabel}>식사 시간</span>
-                {!settings.meals && settings.breaks?.length ? <span className="memo-sr-only">휴식: {settings.breaks.map(item => `${item.label} ${item.start}–${item.end}`).join(", ")}</span> : null}
-                {(/** @type {import("./types").MealKey[]} */ (Object.keys(DEFAULT_MEALS))).map((key) => <div className={styles.mealSettingRow} key={key}>
-                  <label className={styles.settingsCheckbox}><span><strong>{MEAL_LABELS[key]}</strong></span><input className={styles.settingsToggleInput} type="checkbox" checked={meals[key].enabled === true} onChange={(event) => updateMeal(key, { enabled: event.target.checked })} /><span className={styles.settingsToggleTrack} aria-hidden="true" /></label>
-                  {meals[key].enabled ? <div className={styles.settingsRow}><label className={styles.settingsField}><span>시작</span><input type="time" value={meals[key].start ?? DEFAULT_MEALS[key].start} onChange={(event) => updateMeal(key, { start: event.target.value })} /></label><label className={styles.settingsField}><span>종료</span><input type="time" value={meals[key].end ?? DEFAULT_MEALS[key].end} onChange={(event) => updateMeal(key, { end: event.target.value })} /></label></div> : null}
-                </div>)}
-              </section>
-            </> : null}
-            {activeTab === "display" ? <>
-              <section className={styles.settingsSection} aria-label="표시 옵션"><label className={styles.settingsCheckbox}><span><strong>위젯에서 작업명 숨기기</strong></span><input className={styles.settingsToggleInput} name="privateOverlay" type="checkbox" checked={privateDraft} onChange={event=>setPrivateDraft(event.target.checked)} /><span className={styles.settingsToggleTrack} aria-hidden="true" /></label></section>
-              <section className={styles.settingsSection} aria-label="위젯 자동 복구">
-                {recovery ? <><label className={styles.settingsCheckbox}><span><strong>자동 전면 복구</strong></span><input className={styles.settingsToggleInput} type="checkbox" checked={recovery.enabled} onChange={event=>setRecovery({...recovery,enabled:event.target.checked})}/><span className={styles.settingsToggleTrack} aria-hidden="true"/></label>
-                  <label className={`${styles.settingsField} ${styles.settingsInterval}`}><span>복구 대기</span><span className={styles.intervalValue}><input type="number" min="1" max="300" step="1" required value={recovery.delaySeconds} onChange={event=>setRecovery({...recovery,delaySeconds:event.target.value})}/><span>초</span></span></label></> : null}
-                {recoveryError ? <span role="alert">{recoveryError}</span> : null}
-              </section>
-              <section className={styles.settingsSection} aria-label="색상 테마"><span className={styles.settingsSectionLabel}>앱 색상</span><PalettePicker appearance={appearance} onChange={onAppearanceChange}/></section>
-            </> : null}
-            {activeTab === "defaults" ? <>
-              <DailyDefaultsEditor value={dailyDefaults} onChange={onDailyDefaultsChange} loading={dailyDefaultsLoading} />
-              <details className={styles.storageDetails}><summary>저장 폴더</summary><label className={styles.settingsField}><span>경로</span><input type="text" aria-label="일정·설정·활동 로그 경로" value={storageDirectory || ""} onChange={(event) => onStorageDirectoryChange?.(event.target.value)} disabled={storageDirectoryLoading} /></label></details>
-            </> : null}
-          </main>
-        </div>
-        <footer className={styles.settingsFooter}><div className={styles.settingsUtilityRow}>
-        <button
-          className={styles.settingsUtility}
-          type="button"
-          onClick={onRefreshWidget}
-          disabled={refreshingWidget || !onRefreshWidget}
-          data-testid="now-focus-overlay-refresh"
-          data-tauri-drag-region="false"
-        >
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11a8.1 8.1 0 0 0-14.2-4.4L4 8.5M4 4v4.5h4.5M4 13a8.1 8.1 0 0 0 14.2 4.4l1.8-1.9M20 20v-4.5h-4.5" /></svg>
-          <span>{refreshingWidget ? "새로고침 중…" : "위젯 새로고침"}</span>
-        </button>
-        <button className={styles.settingsUtility} type="button" onClick={() => { void openDaybridgeDataDirectory(storageDirectory).catch(() => {}); }} data-testid="now-focus-overlay-open-data" data-tauri-drag-region="false">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3.5 6.5h6l2 2h9v10.5h-17zM3.5 6.5v-2h6l2 2" /></svg>
-          <span>저장 폴더 열기</span>
-        </button>
-        </div>
-        <button className={styles.settingsSave} type="submit" disabled={dailyDefaultsLoading || scheduleSettingsLoading}>저장</button>
-        </footer>
-      </form>
-    </div>
-  );
-}
 
 /**
  * A deliberately quiet, always-visible surface for the desktop corner.
