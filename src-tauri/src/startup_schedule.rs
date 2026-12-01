@@ -5,71 +5,20 @@ pub const ENSURE_RUNNING_ARG: &str = "--ensure-running";
 const LEGACY_KEEP_ALIVE_SCRIPT: &str = "daybridge-keep-alive.ps1";
 const BOOT_EPOCH_TOLERANCE_SECS: u64 = 120;
 
-fn xml_escape(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
-}
-
-pub fn build_task_xml(executable: &Path) -> String {
-    let command = xml_escape(&executable.display().to_string());
-    let working_dir = executable
-        .parent()
-        .map(|parent| xml_escape(&parent.display().to_string()))
-        .unwrap_or_default();
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo>
-    <Description>Keep Daybridge running in the interactive user session.</Description>
-  </RegistrationInfo>
-  <Triggers>
-    <LogonTrigger>
-      <Enabled>true</Enabled>
-      <Repetition>
-        <Interval>PT5M</Interval>
-        <StopAtDurationEnd>false</StopAtDurationEnd>
-      </Repetition>
-    </LogonTrigger>
-  </Triggers>
-  <Principals>
-    <Principal id="Author">
-      <LogonType>InteractiveToken</LogonType>
-      <RunLevel>LeastPrivilege</RunLevel>
-    </Principal>
-  </Principals>
-  <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-    <AllowHardTerminate>true</AllowHardTerminate>
-    <StartWhenAvailable>true</StartWhenAvailable>
-    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
-    <IdleSettings>
-      <StopOnIdleEnd>false</StopOnIdleEnd>
-      <RestartOnIdle>false</RestartOnIdle>
-    </IdleSettings>
-    <AllowStartOnDemand>true</AllowStartOnDemand>
-    <Enabled>true</Enabled>
-    <Hidden>false</Hidden>
-    <RunOnlyIfIdle>false</RunOnlyIfIdle>
-    <WakeToRun>false</WakeToRun>
-    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-    <Priority>7</Priority>
-  </Settings>
-  <Actions Context="Author">
-    <Exec>
-      <Command>{command}</Command>
-      <Arguments>{ENSURE_RUNNING_ARG}</Arguments>
-      <WorkingDirectory>{working_dir}</WorkingDirectory>
-    </Exec>
-  </Actions>
-</Task>
-"#
-    )
+pub fn build_schtasks_args(executable: &Path) -> Vec<String> {
+    let task_run = format!("\"{}\" {}", executable.display(), ENSURE_RUNNING_ARG);
+    vec![
+        "/Create".into(),
+        "/TN".into(),
+        SCHEDULED_TASK_NAME.into(),
+        "/SC".into(),
+        "MINUTE".into(),
+        "/MO".into(),
+        "5".into(),
+        "/TR".into(),
+        task_run,
+        "/F".into(),
+    ]
 }
 
 #[cfg(windows)]
@@ -142,27 +91,12 @@ pub fn ensure_scheduled_task(executable: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
-    let xml = build_task_xml(executable);
-    let temp_xml = std::env::temp_dir().join(format!(
-        "daybridge-task-{}.xml",
-        std::process::id()
-    ));
-    let mut utf16 = Vec::with_capacity((xml.len() + 1) * 2);
-    utf16.extend_from_slice(&[0xFF, 0xFE]); // UTF-16LE BOM required by schtasks /XML
-    for unit in xml.encode_utf16() {
-        utf16.extend_from_slice(&unit.to_le_bytes());
-    }
-    std::fs::write(&temp_xml, utf16)
-        .map_err(|error| format!("작업 스케줄러 XML 작성 실패: {error}"))?;
-
+    let args = build_schtasks_args(executable);
     let output = Command::new("schtasks.exe")
-        .args(["/Create", "/TN", SCHEDULED_TASK_NAME, "/F", "/XML"])
-        .arg(&temp_xml)
+        .args(&args)
         .creation_flags(0x08000000)
-        .output();
-    let _ = std::fs::remove_file(&temp_xml);
-
-    let output = output.map_err(|error| format!("schtasks 실행 실패: {error}"))?;
+        .output()
+        .map_err(|error| format!("schtasks 실행 실패: {error}"))?;
     if output.status.success() {
         Ok(())
     } else {
@@ -183,13 +117,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn builds_escaped_logon_and_periodic_task_xml() {
-        let xml = build_task_xml(Path::new(r"C:\Users\A&B\Daybridge\daybridge.exe"));
-        assert!(xml.contains("<LogonTrigger>"));
-        assert!(xml.contains("<Interval>PT5M</Interval>"));
-        assert!(xml.contains(r"<Command>C:\Users\A&amp;B\Daybridge\daybridge.exe</Command>"));
-        assert!(xml.contains("<Arguments>--ensure-running</Arguments>"));
-        assert!(xml.contains("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>"));
+    fn builds_non_admin_periodic_schtasks_args() {
+        let args = build_schtasks_args(Path::new(r"C:\Apps\Daybridge\daybridge.exe"));
+        assert_eq!(
+            args,
+            vec![
+                "/Create",
+                "/TN",
+                "DaybridgeAutoStart",
+                "/SC",
+                "MINUTE",
+                "/MO",
+                "5",
+                "/TR",
+                r#""C:\Apps\Daybridge\daybridge.exe" --ensure-running"#,
+                "/F",
+            ]
+        );
     }
 
     #[test]
