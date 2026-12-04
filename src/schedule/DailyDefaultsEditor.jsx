@@ -2,22 +2,31 @@ import styles from "./DailyDefaultsEditor.module.css";
 import { useState } from "react";
 
 const WEEKDAY_OPTIONS = [
-  { day: 1, label: "월" },
-  { day: 2, label: "화" },
-  { day: 3, label: "수" },
-  { day: 4, label: "목" },
-  { day: 5, label: "금" },
-  { day: 6, label: "토" },
-  { day: 0, label: "일" },
+  { day: 1, short: "월", full: "월요일" },
+  { day: 2, short: "화", full: "화요일" },
+  { day: 3, short: "수", full: "수요일" },
+  { day: 4, short: "목", full: "목요일" },
+  { day: 5, short: "금", full: "금요일" },
+  { day: 6, short: "토", full: "토요일" },
+  { day: 0, short: "일", full: "일요일" },
+];
+
+const WEEK_OF_MONTH_OPTIONS = [
+  { value: 1, label: "첫째 주" },
+  { value: 2, label: "둘째 주" },
+  { value: 3, label: "셋째 주" },
+  { value: 4, label: "넷째 주" },
+  { value: -1, label: "마지막 주" },
 ];
 
 /** @type {Array<{value: import("./types").RoutineFrequency, label: string}>} */
 const FREQUENCY_OPTIONS = [
   { value: "daily", label: "매일" },
-  { value: "weekly", label: "매주 요일" },
-  { value: "monthly_first_business", label: "매월 첫 영업일 (월초)" },
-  { value: "monthly_last_business", label: "매월 마지막 영업일 (월말)" },
-  { value: "monthly_day", label: "매월 특정일" },
+  { value: "weekly", label: "매주" },
+  { value: "monthly_nth_weekday", label: "매월 주차·요일" },
+  { value: "monthly_day", label: "매월 날짜" },
+  { value: "monthly_first_business", label: "매월 첫 영업일" },
+  { value: "monthly_last_business", label: "매월 마지막 영업일" },
   { value: "quarterly", label: "분기 첫 영업일" },
 ];
 
@@ -50,8 +59,10 @@ function nextToggledWeekdays(current, day) {
 export default function DailyDefaultsEditor({ value = [], onChange, loading = false }) {
   const routines = Array.isArray(value) ? value : [];
   const [newTitle, setNewTitle] = useState("");
-  const [newFrequency, setNewFrequency] = useState(/** @type {import("./types").RoutineFrequency} */ ("monthly_first_business"));
+  const [newFrequency, setNewFrequency] = useState(/** @type {import("./types").RoutineFrequency} */ ("weekly"));
   const [newDays, setNewDays] = useState(/** @type {number[]} */ ([1]));
+  const [newWeekOfMonth, setNewWeekOfMonth] = useState(1);
+  const [newWeekday, setNewWeekday] = useState(1);
   const [newDayOfMonth, setNewDayOfMonth] = useState(1);
   const [newWeekendPolicy, setNewWeekendPolicy] = useState(/** @type {import("./types").WeekendPolicy} */ ("prev_friday"));
 
@@ -66,6 +77,8 @@ export default function DailyDefaultsEditor({ value = [], onChange, loading = fa
       days: newFrequency === "weekly" ? [...newDays] : [0, 1, 2, 3, 4, 5, 6],
       frequency: newFrequency,
       dayOfMonth: newFrequency === "monthly_day" ? newDayOfMonth : 1,
+      weekOfMonth: newFrequency === "monthly_nth_weekday" ? newWeekOfMonth : 1,
+      weekday: newFrequency === "monthly_nth_weekday" ? newWeekday : 1,
       weekendPolicy: newFrequency === "monthly_day" ? newWeekendPolicy : "none",
       intervalMonths: 3,
       anchorMonth: 1,
@@ -88,7 +101,7 @@ export default function DailyDefaultsEditor({ value = [], onChange, loading = fa
       <header className={styles.heading}>
         <div>
           <strong id="daily-defaults-title">반복 일정 · 주기 스케줄러</strong>
-          <small>매일·매주·월초·월말·분기 작업을 해당 날짜에 자동 추가합니다.</small>
+          <small>매일·매주·매월(주차·요일, 날짜, 영업일)·분기 작업을 해당 날짜에 자동 추가합니다.</small>
         </div>
       </header>
       {loading ? <p className={styles.empty}>기본 일정을 불러오는 중…</p> : routines.length ? (
@@ -124,6 +137,8 @@ export default function DailyDefaultsEditor({ value = [], onChange, loading = fa
                       onChange?.(updateItem(routines, item.id, {
                         frequency: nextFreq,
                         days: nextFreq === "daily" ? [0, 1, 2, 3, 4, 5, 6] : (nextFreq === "weekly" && (!item.days?.length || item.days.length === 7) ? [1] : item.days),
+                        weekOfMonth: item.weekOfMonth ?? 1,
+                        weekday: item.weekday ?? 1,
                       }));
                     }}
                   >
@@ -131,7 +146,7 @@ export default function DailyDefaultsEditor({ value = [], onChange, loading = fa
                   </select>
                   {freq === "weekly" ? (
                     <div className={styles.weekdays} role="group" aria-label={`${item.title} 요일 선택`}>
-                      {WEEKDAY_OPTIONS.map(({ day, label }) => {
+                      {WEEKDAY_OPTIONS.map(({ day, short }) => {
                         const active = (item.days || []).includes(day);
                         return (
                           <button
@@ -141,14 +156,34 @@ export default function DailyDefaultsEditor({ value = [], onChange, loading = fa
                             aria-pressed={active}
                             onClick={() => toggleWeekday(item, day)}
                           >
-                            {label}
+                            {short}
                           </button>
                         );
                       })}
                     </div>
                   ) : null}
+                  {freq === "monthly_nth_weekday" ? (
+                    <div className={styles.inlineDetail}>
+                      <select
+                        className={styles.select}
+                        aria-label={`${item.title} 반복 주차`}
+                        value={item.weekOfMonth ?? 1}
+                        onChange={(event) => onChange?.(updateItem(routines, item.id, { weekOfMonth: Number(event.target.value) }))}
+                      >
+                        {WEEK_OF_MONTH_OPTIONS.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                      </select>
+                      <select
+                        className={styles.select}
+                        aria-label={`${item.title} 반복 요일`}
+                        value={item.weekday ?? 1}
+                        onChange={(event) => onChange?.(updateItem(routines, item.id, { weekday: Number(event.target.value) }))}
+                      >
+                        {WEEKDAY_OPTIONS.map((opt) => <option key={opt.day} value={opt.day}>{opt.full}</option>)}
+                      </select>
+                    </div>
+                  ) : null}
                   {freq === "monthly_day" ? (
-                    <div className={styles.monthlyDetail}>
+                    <div className={styles.inlineDetail}>
                       <input
                         type="number"
                         min="1"
@@ -182,7 +217,7 @@ export default function DailyDefaultsEditor({ value = [], onChange, loading = fa
         <div className={styles.addRow}>
           <input
             value={newTitle}
-            placeholder="예: eNisis 정기점검 일정 조율"
+            placeholder="예: 월간 정기점검 회의"
             onChange={(event) => setNewTitle(event.target.value.slice(0, 120))}
             onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addRoutine(); } }}
             aria-label="새 반복 일정 제목"
@@ -201,9 +236,9 @@ export default function DailyDefaultsEditor({ value = [], onChange, loading = fa
         </div>
         {newFrequency === "weekly" ? (
           <div className={styles.addDetail}>
-            <span className={styles.detailLabel}>반복 요일</span>
+            <span className={styles.detailLabel}>매주</span>
             <div className={styles.weekdays} role="group" aria-label="새 반복 일정 요일 선택">
-              {WEEKDAY_OPTIONS.map(({ day, label }) => {
+              {WEEKDAY_OPTIONS.map(({ day, short }) => {
                 const active = newDays.includes(day);
                 return (
                   <button
@@ -214,17 +249,42 @@ export default function DailyDefaultsEditor({ value = [], onChange, loading = fa
                     disabled={loading}
                     onClick={() => setNewDays((prev) => nextToggledWeekdays(prev, day))}
                   >
-                    {label}
+                    {short}
                   </button>
                 );
               })}
             </div>
           </div>
         ) : null}
+        {newFrequency === "monthly_nth_weekday" ? (
+          <div className={styles.addDetail}>
+            <span className={styles.detailLabel}>매월</span>
+            <div className={styles.inlineDetail}>
+              <select
+                className={styles.select}
+                aria-label="새 반복 일정 주차"
+                value={newWeekOfMonth}
+                disabled={loading}
+                onChange={(event) => setNewWeekOfMonth(Number(event.target.value))}
+              >
+                {WEEK_OF_MONTH_OPTIONS.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+              </select>
+              <select
+                className={styles.select}
+                aria-label="새 반복 일정 요일"
+                value={newWeekday}
+                disabled={loading}
+                onChange={(event) => setNewWeekday(Number(event.target.value))}
+              >
+                {WEEKDAY_OPTIONS.map((opt) => <option key={opt.day} value={opt.day}>{opt.full}</option>)}
+              </select>
+            </div>
+          </div>
+        ) : null}
         {newFrequency === "monthly_day" ? (
           <div className={styles.addDetail}>
-            <span className={styles.detailLabel}>반복 날짜</span>
-            <div className={styles.monthlyDetail}>
+            <span className={styles.detailLabel}>매월</span>
+            <div className={styles.inlineDetail}>
               <input
                 type="number"
                 min="1"

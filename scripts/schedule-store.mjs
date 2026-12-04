@@ -139,11 +139,13 @@ const VALID_ROUTINE_FREQUENCIES = new Set([
   "daily",
   "weekly",
   "monthly_day",
+  "monthly_nth_weekday",
   "monthly_first_business",
   "monthly_last_business",
   "quarterly",
 ]);
 const VALID_WEEKEND_POLICIES = new Set(["none", "prev_friday", "next_monday"]);
+const VALID_WEEK_OF_MONTH = new Set([1, 2, 3, 4, -1]);
 
 function normalizeDailyDefault(raw, index) {
   const candidate = raw && typeof raw === "object" ? raw : {};
@@ -156,6 +158,10 @@ function normalizeDailyDefault(raw, index) {
     : (days.length === 7 ? "daily" : "weekly");
   const rawDay = Number(candidate.dayOfMonth);
   const dayOfMonth = Number.isInteger(rawDay) && rawDay >= 1 && rawDay <= 31 ? rawDay : 1;
+  const rawWeekOfMonth = Number(candidate.weekOfMonth);
+  const weekOfMonth = VALID_WEEK_OF_MONTH.has(rawWeekOfMonth) ? rawWeekOfMonth : 1;
+  const rawWeekday = Number(candidate.weekday);
+  const weekday = Number.isInteger(rawWeekday) && rawWeekday >= 0 && rawWeekday <= 6 ? rawWeekday : 1;
   const weekendPolicy = typeof candidate.weekendPolicy === "string" && VALID_WEEKEND_POLICIES.has(candidate.weekendPolicy)
     ? candidate.weekendPolicy
     : "none";
@@ -172,6 +178,8 @@ function normalizeDailyDefault(raw, index) {
     days: days.length ? days : [0, 1, 2, 3, 4, 5, 6],
     frequency,
     dayOfMonth,
+    weekOfMonth,
+    weekday,
     weekendPolicy,
     intervalMonths,
     anchorMonth,

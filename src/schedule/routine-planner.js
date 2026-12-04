@@ -11,11 +11,13 @@ const VALID_FREQUENCIES = new Set([
   "daily",
   "weekly",
   "monthly_day",
+  "monthly_nth_weekday",
   "monthly_first_business",
   "monthly_last_business",
   "quarterly",
 ]);
 const VALID_WEEKEND_POLICIES = new Set(["none", "prev_friday", "next_monday"]);
+const VALID_WEEK_OF_MONTH = new Set([1, 2, 3, 4, -1]);
 
 /** @param {string} date */
 function parseDateParts(date) {
@@ -99,6 +101,10 @@ function normalizeRoutine(raw, index) {
   );
   const rawDay = Number(raw?.dayOfMonth);
   const dayOfMonth = Number.isInteger(rawDay) && rawDay >= 1 && rawDay <= 31 ? rawDay : 1;
+  const rawWeekOfMonth = Number(raw?.weekOfMonth);
+  const weekOfMonth = VALID_WEEK_OF_MONTH.has(rawWeekOfMonth) ? rawWeekOfMonth : 1;
+  const rawWeekday = Number(raw?.weekday);
+  const targetWeekday = Number.isInteger(rawWeekday) && rawWeekday >= 0 && rawWeekday <= 6 ? rawWeekday : 1;
   /** @type {import("./types").WeekendPolicy} */
   const weekendPolicy = /** @type {import("./types").WeekendPolicy} */ (
     typeof raw?.weekendPolicy === "string" && VALID_WEEKEND_POLICIES.has(raw.weekendPolicy) ? raw.weekendPolicy : "none"
@@ -126,6 +132,8 @@ function normalizeRoutine(raw, index) {
     days,
     frequency,
     dayOfMonth,
+    weekOfMonth,
+    weekday: targetWeekday,
     weekendPolicy,
     intervalMonths,
     anchorMonth,
@@ -150,6 +158,14 @@ export function matchesRoutineDate(routine, date) {
   }
   if (normalized.frequency === "monthly_last_business") {
     return date === lastBusinessDayOfMonth(year, month);
+  }
+  if (normalized.frequency === "monthly_nth_weekday") {
+    if (weekday(date) !== normalized.weekday) return false;
+    const { day } = parseDateParts(date);
+    if (normalized.weekOfMonth === -1) {
+      return day + 7 > daysInMonth(year, month);
+    }
+    return Math.floor((day - 1) / 7) + 1 === normalized.weekOfMonth;
   }
   if (normalized.frequency === "monthly_day") {
     // Check current, previous, and next month to handle weekend shifts crossing month boundaries.
@@ -177,5 +193,5 @@ export function buildRoutineCandidates({ date, board, routines = DEFAULT_ROUTINE
     .filter((routine) => matchesRoutineDate(routine, date))
     .filter((routine) => !titles.has(routine.title.toLowerCase()));
   // Allow periodic business routines alongside daily defaults without silent truncation.
-  return selected.slice(0, 10).map(({ days, frequency, dayOfMonth, weekendPolicy, intervalMonths, anchorMonth, ...candidate }) => candidate);
+  return selected.slice(0, 10).map(({ days, frequency, dayOfMonth, weekOfMonth, weekday: _weekday, weekendPolicy, intervalMonths, anchorMonth, ...candidate }) => candidate);
 }

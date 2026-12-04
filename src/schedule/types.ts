@@ -94,6 +94,7 @@ export type RoutineFrequency =
   | "daily"
   | "weekly"
   | "monthly_day"
+  | "monthly_nth_weekday"
   | "monthly_first_business"
   | "monthly_last_business"
   | "quarterly";
@@ -106,6 +107,8 @@ export interface Routine {
   days: readonly number[];
   frequency?: RoutineFrequency;
   dayOfMonth?: number;
+  weekOfMonth?: number;
+  weekday?: number;
   weekendPolicy?: WeekendPolicy;
   intervalMonths?: number;
   anchorMonth?: number;

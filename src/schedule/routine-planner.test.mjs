@@ -77,3 +77,36 @@ test("monthly_last_business, monthly_day with weekend shift, and quarterly sched
   assert.equal(matchesRoutineDate(quarterlyAudit, "2026-10-01"), true);
   assert.equal(matchesRoutineDate(quarterlyAudit, "2026-11-02"), false);
 });
+
+test("monthly_nth_weekday matches specific Nth weekday and last weekday of month", () => {
+  const secondWednesday = {
+    id: "monthly-2nd-wed",
+    title: "월간 점검 회의",
+    estimateMinutes: 50,
+    frequency: /** @type {const} */ ("monthly_nth_weekday"),
+    weekOfMonth: 2,
+    weekday: 3, // Wednesday
+    days: [0, 1, 2, 3, 4, 5, 6],
+  };
+  // Dec 2026 Wednesdays: 2 (1st), 9 (2nd), 16 (3rd), 23 (4th), 30 (5th/last)
+  assert.equal(matchesRoutineDate(secondWednesday, "2026-12-02"), false);
+  assert.equal(matchesRoutineDate(secondWednesday, "2026-12-09"), true);
+  assert.equal(matchesRoutineDate(secondWednesday, "2026-12-16"), false);
+
+  const lastFriday = {
+    id: "monthly-last-fri",
+    title: "월말 팀 회고",
+    estimateMinutes: 50,
+    frequency: /** @type {const} */ ("monthly_nth_weekday"),
+    weekOfMonth: -1,
+    weekday: 5, // Friday
+    days: [0, 1, 2, 3, 4, 5, 6],
+  };
+  // Dec 2026 Fridays: 4, 11, 18, 25 (last)
+  assert.equal(matchesRoutineDate(lastFriday, "2026-12-18"), false);
+  assert.equal(matchesRoutineDate(lastFriday, "2026-12-25"), true);
+  // Dec 2026 5th Wednesday as last Wednesday
+  const lastWednesday = { ...lastFriday, id: "monthly-last-wed", weekday: 3 };
+  assert.equal(matchesRoutineDate(lastWednesday, "2026-12-23"), false);
+  assert.equal(matchesRoutineDate(lastWednesday, "2026-12-30"), true);
+});
