@@ -79,11 +79,13 @@ export default function MemoSurface({embedded=false,controllerRef}={}) {
 
   return <section className={`quick-memo${embedded?' memo-embedded':''}`} aria-label="빠른 메모">
     {!embedded&&<div className="memo-toolbar">
-      <div className="memo-drag" aria-hidden="true" onPointerDown={event => { if (isTauri() && event.button === 0) void getCurrentWindow().startDragging().catch(() => {}); }} />
+      <div className="memo-drag" onPointerDown={event => { if (isTauri() && event.button === 0) void getCurrentWindow().startDragging().catch(() => {}); }}>
+        <span>{status === "saving" ? "저장 중…" : status === "error" ? "저장 오류" : "자동 저장됨 · Esc로 보관"}</span>
+      </div>
       <button className="memo-close" aria-label="메모 닫기" title="닫기 (Esc)" disabled={busy || !ready} onClick={() => { void close("button"); }}>×</button>
     </div>}
     {closed && !isTauri()&&!embedded ? <button className="memo-preview-open" onClick={() => { void open(); }}>메모 열기</button> :
-      <textarea ref={input} aria-label="메모 내용" value={text} disabled={!ready} readOnly={busy || session.finalizing} spellCheck={false}
+      <textarea ref={input} aria-label="메모 내용" placeholder={embedded ? "새 메모를 바로 입력하세요… (Esc로 자동 보관)" : "여기에 빠르게 메모하세요…"} value={text} disabled={!ready} readOnly={busy || session.finalizing} spellCheck={false}
         onChange={event => { if (session.edit(event.target.value)) { setText(event.target.value); setRecovered(false); } }}
         onCompositionStart={() => { composing.current = true; }}
         onCompositionEnd={event => { composing.current = false; if (session.edit(event.currentTarget.value)) setText(event.currentTarget.value); const waiters = compositionWaiters.current.splice(0); for (const release of waiters) release(); }}

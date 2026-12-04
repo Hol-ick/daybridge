@@ -65,10 +65,21 @@ function TimelineBlock({ block, nowFocus, onOpenQuest, onCompleteBlock, onDeferB
   };
 
   const interactive = kind === "focus" && Boolean(onOpenQuest);
-  const className = [styles.timelineBlock, styles[kind], current ? styles.current : ""].filter(Boolean).join(" ");
+  const status = block?.status || "planned";
+  const isCompleted = status === "completed";
+  const isDeferred = status === "deferred";
+  const isInProgress = status === "in_progress";
+  const statusBadge = isCompleted ? "완료" : isDeferred ? "보류" : isInProgress ? "진행 중" : "";
+  const className = [
+    styles.timelineBlock,
+    styles[kind],
+    current ? styles.current : "",
+    isCompleted ? styles.completed : "",
+    isDeferred ? styles.deferred : "",
+  ].filter(Boolean).join(" ");
 
   return (
-    <li className={styles.timelineRow} data-testid={`schedule-block-${blockId ?? "unknown"}`}>
+    <li className={styles.timelineRow} data-testid={`schedule-block-${blockId ?? "unknown"}`} data-status={status}>
       {hasTime ? <time className={styles.blockTime}>{start}</time> : <span className={styles.blockTimePlaceholder} aria-hidden="true" />}
       <div className={styles.track} aria-hidden="true">
         <span className={styles.rail} />
@@ -77,19 +88,25 @@ function TimelineBlock({ block, nowFocus, onOpenQuest, onCompleteBlock, onDeferB
       <div className={className}>
         {interactive ? (
           <button type="button" className={styles.blockOpen} onClick={handleOpenQuest} data-testid={`schedule-block-open-${blockId}`}>
-            <span>{title}</span>
-            {hasTime ? <small>{end}</small> : null}
+            <span className={styles.blockTitleText}>{title}</span>
+            <span className={styles.blockMeta}>
+              {statusBadge ? <em className={`${styles.statusBadge} ${styles[`status_${status}`] || ""}`}>{statusBadge}</em> : null}
+              {hasTime ? <small>~{end}</small> : null}
+            </span>
           </button>
         ) : (
           <div className={styles.blockStatic}>
-            <span>{title}</span>
-            {hasTime ? <small>{end}</small> : null}
+            <span className={styles.blockTitleText}>{title}</span>
+            <span className={styles.blockMeta}>
+              {statusBadge ? <em className={`${styles.statusBadge} ${styles[`status_${status}`] || ""}`}>{statusBadge}</em> : null}
+              {hasTime ? <small>~{end}</small> : null}
+            </span>
           </div>
         )}
         {kind === "focus" ? (
           <div className={styles.blockActions}>
-            <button type="button" onClick={handleDefer} data-testid={`schedule-block-defer-${blockId}`} aria-label={`${title} 미루기`}>미루기</button>
-            <button type="button" onClick={handleComplete} data-testid={`schedule-block-complete-${blockId}`} aria-label={`${title} 완료`}>완료</button>
+            {!isDeferred && !isCompleted ? <button type="button" onClick={handleDefer} data-testid={`schedule-block-defer-${blockId}`} aria-label={`${title} 미루기`}>미루기</button> : null}
+            {!isCompleted ? <button type="button" onClick={handleComplete} data-testid={`schedule-block-complete-${blockId}`} aria-label={`${title} 완료`}>완료</button> : null}
           </div>
         ) : null}
       </div>
@@ -140,9 +157,11 @@ export default function ScheduleDashboard({
           <h1>{scheduleLabel}</h1>
         </div>
         <div className={styles.headerActions}>
-          <span className={styles.coverage} data-testid="calendar-coverage" aria-label={coverageLabel} title={coverageLabel} data-state={coverageState} />
-          <button type="button" onClick={onConnectCalendar} data-testid="calendar-connect">캘린더</button>
-          <button type="button" onClick={onOpenSettings} data-testid="schedule-settings" aria-label="시간표 설정">설정</button>
+          <button type="button" className={styles.headerButton} onClick={onConnectCalendar} data-testid="calendar-connect" title={coverageLabel}>
+            <span className={styles.coverage} data-testid="calendar-coverage" aria-label={coverageLabel} data-state={coverageState} />
+            <span>캘린더</span>
+          </button>
+          <button type="button" className={styles.headerButton} onClick={onOpenSettings} data-testid="schedule-settings" aria-label="시간표 설정">설정</button>
         </div>
       </header>
 
@@ -169,7 +188,7 @@ export default function ScheduleDashboard({
         <div className={styles.sectionHeading}>
           <h2 id="timeline-title">{listMode ? "목록" : "시간표"}</h2>
           <div className={styles.sectionTools}>
-            {unscheduledCount > 0 ? <span data-testid="schedule-unscheduled-count">미배치 {unscheduledCount}</span> : null}
+            {unscheduledCount > 0 ? <span className={styles.unscheduledBadge} data-testid="schedule-unscheduled-count">미배치 {unscheduledCount}</span> : null}
             <ManualTaskForm onSubmit={onAddManualTask} />
           </div>
         </div>
