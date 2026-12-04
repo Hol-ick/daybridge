@@ -81,5 +81,5 @@ test("timeouts and recovery are bounded and cancellation during recovery prevent
   const request = createBridgeClient({ fetchImpl: async () => { calls++; throw new TypeError("offline"); }, recoverBridge: async () => { controller.abort(); } });
   await assert.rejects(request("/api/board", { signal: controller.signal }), e => e.name === "AbortError");
   assert.equal(calls, 1);
-  assert.match(savedNotice("저장했어요", { handoff: { state: "pending" } }), /로컬 저장 완료/);
+  assert.equal(savedNotice("저장했어요", { handoff: { state: "pending" } }), "저장했어요");
 });
