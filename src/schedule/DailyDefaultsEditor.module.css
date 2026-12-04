@@ -24,9 +24,12 @@
 .disabled input { color:var(--db-muted); text-decoration: line-through; }
 .remove { background: transparent; color:var(--db-muted); font-size: 18px; font-weight: 300; line-height: 1; }
 .remove:hover { border-color:var(--db-line); background:var(--db-surface); color:var(--db-ink); }
+.addForm { display: grid; gap: 8px; min-width: 0; }
 .addRow { display: grid; grid-template-columns: minmax(0, 1fr) 136px 58px; gap: 6px; min-width: 0; }
 .addRow input { min-width: 0; min-height: 34px; box-sizing: border-box; padding: 0 9px; border: 1px solid var(--db-line); border-radius: 5px; background:var(--db-surface); color:var(--db-ink); font: inherit; font-size: 12px; outline: none; }
 .addRow input:focus { border-color: var(--db-accent); box-shadow: 0 0 0 3px color-mix(in srgb,var(--db-accent) 14%,transparent); }
+.addDetail { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px; border: 1px dashed var(--db-line); border-radius: 6px; background: color-mix(in srgb, var(--db-surface) 72%, transparent); }
+.detailLabel { color: var(--db-muted); font-size: 11px; font-weight: 500; }
 .add { width: 100%; min-height: 34px; }
 .add:disabled { cursor: default; opacity: .45; }
 .empty { margin:0; padding:8px 0; color:var(--db-muted); font-size:13px; }

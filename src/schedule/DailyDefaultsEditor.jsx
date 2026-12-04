@@ -1,7 +1,15 @@
 import styles from "./DailyDefaultsEditor.module.css";
 import { useState } from "react";
 
-const WEEKDAY_LABELS = ["일", "월", "화", "수", "목", "금", "토"];
+const WEEKDAY_OPTIONS = [
+  { day: 1, label: "월" },
+  { day: 2, label: "화" },
+  { day: 3, label: "수" },
+  { day: 4, label: "목" },
+  { day: 5, label: "금" },
+  { day: 6, label: "토" },
+  { day: 0, label: "일" },
+];
 
 /** @type {Array<{value: import("./types").RoutineFrequency, label: string}>} */
 const FREQUENCY_OPTIONS = [
@@ -31,11 +39,21 @@ function updateItem(items, id, patch) {
   return items.map((item) => item.id === id ? { ...item, ...patch } : item);
 }
 
+/** @param {number[]} current @param {number} day */
+function nextToggledWeekdays(current, day) {
+  const exists = current.includes(day);
+  const nextDays = exists ? current.filter((d) => d !== day) : [...current, day].sort((a, b) => a - b);
+  return nextDays.length ? nextDays : current;
+}
+
 /** @param {{value?: import("./types").Routine[], onChange?: (routines: import("./types").Routine[]) => void, loading?: boolean}} props */
 export default function DailyDefaultsEditor({ value = [], onChange, loading = false }) {
   const routines = Array.isArray(value) ? value : [];
   const [newTitle, setNewTitle] = useState("");
   const [newFrequency, setNewFrequency] = useState(/** @type {import("./types").RoutineFrequency} */ ("monthly_first_business"));
+  const [newDays, setNewDays] = useState(/** @type {number[]} */ ([1]));
+  const [newDayOfMonth, setNewDayOfMonth] = useState(1);
+  const [newWeekendPolicy, setNewWeekendPolicy] = useState(/** @type {import("./types").WeekendPolicy} */ ("prev_friday"));
 
   const addRoutine = () => {
     const clean = newTitle.replace(/\s+/g, " ").trim().slice(0, 120);
@@ -45,10 +63,10 @@ export default function DailyDefaultsEditor({ value = [], onChange, loading = fa
       id: `routine-${Date.now()}`,
       title: clean,
       estimateMinutes: 25,
-      days: newFrequency === "weekly" ? [1] : [0, 1, 2, 3, 4, 5, 6],
+      days: newFrequency === "weekly" ? [...newDays] : [0, 1, 2, 3, 4, 5, 6],
       frequency: newFrequency,
-      dayOfMonth: 1,
-      weekendPolicy: newFrequency === "monthly_day" ? "prev_friday" : "none",
+      dayOfMonth: newFrequency === "monthly_day" ? newDayOfMonth : 1,
+      weekendPolicy: newFrequency === "monthly_day" ? newWeekendPolicy : "none",
       intervalMonths: 3,
       anchorMonth: 1,
       enabled: true,
@@ -60,9 +78,8 @@ export default function DailyDefaultsEditor({ value = [], onChange, loading = fa
   /** @param {import("./types").Routine} item @param {number} day */
   const toggleWeekday = (item, day) => {
     const current = Array.isArray(item.days) ? item.days : [];
-    const exists = current.includes(day);
-    const nextDays = exists ? current.filter((d) => d !== day) : [...current, day].sort((a, b) => a - b);
-    if (!nextDays.length) return;
+    const nextDays = nextToggledWeekdays(current, day);
+    if (nextDays === current) return;
     onChange?.(updateItem(routines, item.id, { days: nextDays }));
   };
 
@@ -114,15 +131,15 @@ export default function DailyDefaultsEditor({ value = [], onChange, loading = fa
                   </select>
                   {freq === "weekly" ? (
                     <div className={styles.weekdays} role="group" aria-label={`${item.title} 요일 선택`}>
-                      {WEEKDAY_LABELS.map((label, dayIndex) => {
-                        const active = (item.days || []).includes(dayIndex);
+                      {WEEKDAY_OPTIONS.map(({ day, label }) => {
+                        const active = (item.days || []).includes(day);
                         return (
                           <button
-                            key={label}
+                            key={day}
                             type="button"
                             className={[styles.dayBtn, active ? styles.dayBtnActive : ""].filter(Boolean).join(" ")}
                             aria-pressed={active}
-                            onClick={() => toggleWeekday(item, dayIndex)}
+                            onClick={() => toggleWeekday(item, day)}
                           >
                             {label}
                           </button>
@@ -161,25 +178,76 @@ export default function DailyDefaultsEditor({ value = [], onChange, loading = fa
           })}
         </div>
       ) : <span className="memo-sr-only">반복 일정 없음</span>}
-      <div className={styles.addRow}>
-        <input
-          value={newTitle}
-          placeholder="예: eNisis 정기점검 일정 조율"
-          onChange={(event) => setNewTitle(event.target.value.slice(0, 120))}
-          onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addRoutine(); } }}
-          aria-label="새 반복 일정 제목"
-          disabled={loading}
-        />
-        <select
-          className={styles.select}
-          aria-label="새 반복 일정 주기"
-          value={newFrequency}
-          onChange={(event) => setNewFrequency(/** @type {import("./types").RoutineFrequency} */ (event.target.value))}
-          disabled={loading}
-        >
-          {FREQUENCY_OPTIONS.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
-        </select>
-        <button type="button" className={styles.add} onClick={addRoutine} disabled={loading || !newTitle.trim()}>＋ 추가</button>
+      <div className={styles.addForm}>
+        <div className={styles.addRow}>
+          <input
+            value={newTitle}
+            placeholder="예: eNisis 정기점검 일정 조율"
+            onChange={(event) => setNewTitle(event.target.value.slice(0, 120))}
+            onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addRoutine(); } }}
+            aria-label="새 반복 일정 제목"
+            disabled={loading}
+          />
+          <select
+            className={styles.select}
+            aria-label="새 반복 일정 주기"
+            value={newFrequency}
+            onChange={(event) => setNewFrequency(/** @type {import("./types").RoutineFrequency} */ (event.target.value))}
+            disabled={loading}
+          >
+            {FREQUENCY_OPTIONS.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+          </select>
+          <button type="button" className={styles.add} onClick={addRoutine} disabled={loading || !newTitle.trim()}>＋ 추가</button>
+        </div>
+        {newFrequency === "weekly" ? (
+          <div className={styles.addDetail}>
+            <span className={styles.detailLabel}>반복 요일</span>
+            <div className={styles.weekdays} role="group" aria-label="새 반복 일정 요일 선택">
+              {WEEKDAY_OPTIONS.map(({ day, label }) => {
+                const active = newDays.includes(day);
+                return (
+                  <button
+                    key={day}
+                    type="button"
+                    className={[styles.dayBtn, active ? styles.dayBtnActive : ""].filter(Boolean).join(" ")}
+                    aria-pressed={active}
+                    disabled={loading}
+                    onClick={() => setNewDays((prev) => nextToggledWeekdays(prev, day))}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+        {newFrequency === "monthly_day" ? (
+          <div className={styles.addDetail}>
+            <span className={styles.detailLabel}>반복 날짜</span>
+            <div className={styles.monthlyDetail}>
+              <input
+                type="number"
+                min="1"
+                max="31"
+                className={styles.dayInput}
+                aria-label="새 반복 일정 매월 날짜"
+                value={newDayOfMonth}
+                disabled={loading}
+                onChange={(event) => setNewDayOfMonth(Math.min(31, Math.max(1, Number(event.target.value) || 1)))}
+              />
+              <span className={styles.unit}>일</span>
+              <select
+                className={styles.select}
+                aria-label="새 반복 일정 주말 보정"
+                value={newWeekendPolicy}
+                disabled={loading}
+                onChange={(event) => setNewWeekendPolicy(/** @type {import("./types").WeekendPolicy} */ (event.target.value))}
+              >
+                {WEEKEND_POLICY_OPTIONS.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+              </select>
+            </div>
+          </div>
+        ) : null}
       </div>
     </section>
   );
