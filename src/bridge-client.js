@@ -79,7 +79,7 @@ export function fetchBridge(resource, options = {}) {
   return bridgeRequest(resource, { ...options, method, requestId });
 }
 
-/** @param {string} message @param {{handoff?: {state?: string}} | null | undefined} result */
-export function savedNotice(message, result) {
+/** @param {string} message @param {{handoff?: {state?: string}} | null | undefined} _result */
+export function savedNotice(message, _result) {
   return message;
 }
