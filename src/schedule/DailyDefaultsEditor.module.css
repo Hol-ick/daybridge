@@ -1,20 +1,30 @@
-.editor { display:grid; gap:16px; min-width:0; padding:0; background:transparent; }
+.editor { display:grid; gap:14px; min-width:0; padding:0; background:transparent; }
 .heading { display: flex; align-items: start; justify-content: space-between; gap: 10px; }
 .heading div { display: grid; gap: 3px; }
 .heading strong { color:var(--db-ink); font-size:14px; font-weight:500; letter-spacing:normal; }
-.heading small { color:var(--db-muted); font-size: 11px; font-weight: 560; line-height: 1.4; }
-.list { display: grid; gap: 6px; max-height: 190px; overflow-y: auto; scrollbar-color:var(--db-line) transparent; scrollbar-width: thin; }
+.heading small { color:var(--db-muted); font-size: 11px; font-weight: 500; line-height: 1.4; }
+.list { display: grid; gap: 8px; max-height: 220px; overflow-y: auto; scrollbar-color:var(--db-line) transparent; scrollbar-width: thin; }
+.itemCard { display: grid; gap: 6px; padding: 6px; border: 1px solid var(--db-line); border-radius: 6px; background: color-mix(in srgb, var(--db-surface) 88%, transparent); }
 .item { display: grid; grid-template-columns: 44px minmax(0, 1fr) 28px; gap: 6px; align-items: center; min-width: 0; }
-.item input { min-width: 0; min-height: 33px; box-sizing: border-box; padding: 0 9px; border: 1px solid var(--db-line); border-radius: 5px; background:var(--db-surface); color:var(--db-ink); font: inherit; font-size: 12px; font-weight: 400; outline: none; }
+.item input { min-width: 0; min-height: 31px; box-sizing: border-box; padding: 0 9px; border: 1px solid var(--db-line); border-radius: 5px; background:var(--db-surface); color:var(--db-ink); font: inherit; font-size: 12px; font-weight: 400; outline: none; }
 .item input:focus { border-color: var(--db-accent); box-shadow: 0 0 0 3px color-mix(in srgb,var(--db-accent) 14%,transparent); }
-.toggle, .remove, .add { min-height: 33px; border: 1px solid var(--db-line); border-radius: 5px; background:var(--db-surface); color:var(--db-muted); cursor: pointer; font: inherit; font-size: 10px; font-weight: 500; letter-spacing: -.025em; transition: background-color .14s ease, border-color .14s ease, color .14s ease; }
+.scheduleRow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-left: 50px; }
+.select { min-height: 28px; padding: 0 6px; border: 1px solid var(--db-line); border-radius: 5px; background: var(--db-surface); color: var(--db-ink); font: inherit; font-size: 11px; outline: none; }
+.select:focus { border-color: var(--db-accent); }
+.weekdays { display: flex; gap: 3px; }
+.dayBtn { min-width: 22px; min-height: 24px; padding: 0 4px; border: 1px solid var(--db-line); border-radius: 4px; background: transparent; color: var(--db-muted); cursor: pointer; font: inherit; font-size: 10px; }
+.dayBtnActive { border-color: var(--db-accent); background: color-mix(in srgb, var(--db-accent) 18%, var(--db-surface)); color: var(--db-ink); font-weight: 600; }
+.monthlyDetail { display: flex; align-items: center; gap: 4px; }
+.dayInput { width: 46px; min-height: 28px; padding: 0 6px; border: 1px solid var(--db-line); border-radius: 5px; background: var(--db-surface); color: var(--db-ink); font: inherit; font-size: 11px; box-sizing: border-box; }
+.unit { color: var(--db-muted); font-size: 11px; }
+.toggle, .remove, .add { min-height: 31px; border: 1px solid var(--db-line); border-radius: 5px; background:var(--db-surface); color:var(--db-muted); cursor: pointer; font: inherit; font-size: 10px; font-weight: 500; letter-spacing: -.025em; transition: background-color .14s ease, border-color .14s ease, color .14s ease; }
 .toggle { border-color:var(--db-line); background:var(--db-surface); color:var(--db-ink); }
 .toggle:hover, .add:hover { border-color: var(--db-accent); background:var(--db-surface); color:var(--db-ink); }
 .disabled .toggle { border-color:var(--db-line); background:var(--db-surface); color:var(--db-muted); }
 .disabled input { color:var(--db-muted); text-decoration: line-through; }
 .remove { background: transparent; color:var(--db-muted); font-size: 18px; font-weight: 300; line-height: 1; }
 .remove:hover { border-color:var(--db-line); background:var(--db-surface); color:var(--db-ink); }
-.addRow { display: grid; grid-template-columns: minmax(0, 1fr) 64px; gap: 6px; min-width: 0; }
+.addRow { display: grid; grid-template-columns: minmax(0, 1fr) 136px 58px; gap: 6px; min-width: 0; }
 .addRow input { min-width: 0; min-height: 34px; box-sizing: border-box; padding: 0 9px; border: 1px solid var(--db-line); border-radius: 5px; background:var(--db-surface); color:var(--db-ink); font: inherit; font-size: 12px; outline: none; }
 .addRow input:focus { border-color: var(--db-accent); box-shadow: 0 0 0 3px color-mix(in srgb,var(--db-accent) 14%,transparent); }
 .add { width: 100%; min-height: 34px; }

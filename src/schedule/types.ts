@@ -90,12 +90,25 @@ export interface DailySchedule {
   blocks: ScheduleBlock[];
   unscheduled: UnscheduledTask[];
 }
+export type RoutineFrequency =
+  | "daily"
+  | "weekly"
+  | "monthly_day"
+  | "monthly_first_business"
+  | "monthly_last_business"
+  | "quarterly";
+export type WeekendPolicy = "none" | "prev_friday" | "next_monday";
 export interface Routine {
   id: string;
   title: string;
   estimateMinutes: number;
   durationMinutes?: number;
   days: readonly number[];
+  frequency?: RoutineFrequency;
+  dayOfMonth?: number;
+  weekendPolicy?: WeekendPolicy;
+  intervalMonths?: number;
+  anchorMonth?: number;
   enabled?: boolean;
   category?: string;
 }

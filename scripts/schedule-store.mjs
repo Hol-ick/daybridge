@@ -135,14 +135,48 @@ export function schedulePath(dataDir, date) { return join(resolve(dataDir), "sch
 export function settingsPath(dataDir) { return join(resolve(dataDir), "schedule-settings.json"); }
 export function dailyDefaultsPath(dataDir) { return join(resolve(dataDir), "daily-defaults.json"); }
 
+const VALID_ROUTINE_FREQUENCIES = new Set([
+  "daily",
+  "weekly",
+  "monthly_day",
+  "monthly_first_business",
+  "monthly_last_business",
+  "quarterly",
+]);
+const VALID_WEEKEND_POLICIES = new Set(["none", "prev_friday", "next_monday"]);
+
 function normalizeDailyDefault(raw, index) {
   const candidate = raw && typeof raw === "object" ? raw : {};
   const id = sanitizeText(candidate.id || `daily-${index + 1}`, 80).toLowerCase().replace(/[^a-z0-9가-힣]+/g, "-").replace(/^-|-$/g, "");
   const title = sanitizeText(candidate.title, 120);
   const estimateMinutes = Number(candidate.estimateMinutes) === 50 ? 50 : 25;
   const days = [...new Set((Array.isArray(candidate.days) ? candidate.days : [0, 1, 2, 3, 4, 5, 6]).map(Number).filter((day) => Number.isInteger(day) && day >= 0 && day <= 6))].sort((left, right) => left - right);
-  if (!id || !title || !days.length) return null;
-  return { id, title, estimateMinutes, days, enabled: candidate.enabled !== false };
+  const frequency = typeof candidate.frequency === "string" && VALID_ROUTINE_FREQUENCIES.has(candidate.frequency)
+    ? candidate.frequency
+    : (days.length === 7 ? "daily" : "weekly");
+  const rawDay = Number(candidate.dayOfMonth);
+  const dayOfMonth = Number.isInteger(rawDay) && rawDay >= 1 && rawDay <= 31 ? rawDay : 1;
+  const weekendPolicy = typeof candidate.weekendPolicy === "string" && VALID_WEEKEND_POLICIES.has(candidate.weekendPolicy)
+    ? candidate.weekendPolicy
+    : "none";
+  const rawInterval = Number(candidate.intervalMonths);
+  const intervalMonths = Number.isInteger(rawInterval) && rawInterval >= 1 && rawInterval <= 12 ? rawInterval : 3;
+  const rawAnchor = Number(candidate.anchorMonth);
+  const anchorMonth = Number.isInteger(rawAnchor) && rawAnchor >= 1 && rawAnchor <= 12 ? rawAnchor : 1;
+  if (!id || !title) return null;
+  if ((frequency === "daily" || frequency === "weekly") && !days.length) return null;
+  return {
+    id,
+    title,
+    estimateMinutes,
+    days: days.length ? days : [0, 1, 2, 3, 4, 5, 6],
+    frequency,
+    dayOfMonth,
+    weekendPolicy,
+    intervalMonths,
+    anchorMonth,
+    enabled: candidate.enabled !== false,
+  };
 }
 
 function normalizeDailyDefaults(input) {
