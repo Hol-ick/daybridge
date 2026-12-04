@@ -81,5 +81,5 @@ export function fetchBridge(resource, options = {}) {
 
 /** @param {string} message @param {{handoff?: {state?: string}} | null | undefined} result */
 export function savedNotice(message, result) {
-  return result?.handoff?.state === "pending" ? `${message} · 로컬 저장 완료, 연결된 서비스로 전달 대기 중` : message;
+  return message;
 }
