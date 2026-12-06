@@ -3,17 +3,80 @@ use std::{path::Path, sync::Mutex};
 
 pub const FILE_NAME: &str = "overlay-recovery.json";
 
+pub const DEFAULT_WORK_START_MINUTES: u16 = 9 * 60;
+pub const DEFAULT_WORK_END_MINUTES: u16 = 18 * 60;
+
+pub fn parse_hhmm(value: &str) -> Option<u16> {
+    let trimmed = value.trim();
+    let (h_str, m_str) = trimmed.split_once(':')?;
+    if h_str.len() != 2 || m_str.len() != 2 { return None; }
+    let hour: u16 = h_str.parse().ok()?;
+    let minute: u16 = m_str.parse().ok()?;
+    if hour > 23 || minute > 59 { return None; }
+    Some(hour * 60 + minute)
+}
+
+pub fn format_hhmm(minutes: u16) -> String {
+    let clamped = minutes.min(23 * 60 + 59);
+    format!("{:02}:{:02}", clamped / 60, clamped % 60)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Config { pub enabled: bool, pub delay_seconds: u64 }
-impl Default for Config { fn default() -> Self { Self { enabled: true, delay_seconds: 10 } } }
+pub struct Config {
+    pub enabled: bool,
+    pub delay_seconds: u64,
+    pub hide_outside_work_hours: bool,
+    pub work_start_minutes: u16,
+    pub work_end_minutes: u16,
+}
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            delay_seconds: 10,
+            hide_outside_work_hours: true,
+            work_start_minutes: DEFAULT_WORK_START_MINUTES,
+            work_end_minutes: DEFAULT_WORK_END_MINUTES,
+        }
+    }
+}
 impl Config {
     pub fn from_json(value: &Value) -> Result<Self, String> {
         let enabled = value["enabled"].as_bool().ok_or("자동 전면 복구 설정을 확인해 주세요.")?;
         let delay_seconds = value["delaySeconds"].as_u64().filter(|n| (1..=300).contains(n))
             .ok_or("복구 대기는 1~300초로 입력해 주세요.")?;
-        Ok(Self { enabled, delay_seconds })
+        let hide_outside_work_hours = match value.get("hideOutsideWorkHours") {
+            None | Some(Value::Null) => true,
+            Some(v) => v.as_bool().ok_or("업무 외 시간 숨김 설정을 확인해 주세요.")?,
+        };
+        let work_start_minutes = match value.get("workStart") {
+            None | Some(Value::Null) => DEFAULT_WORK_START_MINUTES,
+            Some(v) => v.as_str().and_then(parse_hhmm).ok_or("근무 시작 시간을 확인해 주세요.")?,
+        };
+        let work_end_minutes = match value.get("workEnd") {
+            None | Some(Value::Null) => DEFAULT_WORK_END_MINUTES,
+            Some(v) => v.as_str().and_then(parse_hhmm).ok_or("근무 종료 시간을 확인해 주세요.")?,
+        };
+        if work_start_minutes >= work_end_minutes {
+            return Err("근무 시작 시간은 종료 시간보다 빨라야 합니다.".into());
+        }
+        Ok(Self {
+            enabled,
+            delay_seconds,
+            hide_outside_work_hours,
+            work_start_minutes,
+            work_end_minutes,
+        })
     }
-    pub fn json(self) -> Value { json!({"enabled": self.enabled, "delaySeconds": self.delay_seconds}) }
+    pub fn json(self) -> Value {
+        json!({
+            "enabled": self.enabled,
+            "delaySeconds": self.delay_seconds,
+            "hideOutsideWorkHours": self.hide_outside_work_hours,
+            "workStart": format_hhmm(self.work_start_minutes),
+            "workEnd": format_hhmm(self.work_end_minutes),
+        })
+    }
     pub fn load(path: &Path) -> Result<Self, String> {
         match std::fs::read(path) {
             Ok(bytes) => Self::from_json(&serde_json::from_slice(&bytes).map_err(|_| "위젯 복구 설정을 읽지 못했습니다.")?),
@@ -21,6 +84,35 @@ impl Config {
             Err(_) => Err("위젯 복구 설정을 읽지 못했습니다.".into()),
         }
     }
+}
+
+/// Returns true when the overlay should stay hidden because the local clock is
+/// outside configured weekday work hours (Saturday/Sunday or before work_start / at-or-after work_end).
+pub fn is_outside_work_hours(config: Config, day_of_week: u16, hour: u16, minute: u16) -> bool {
+    if !config.hide_outside_work_hours {
+        return false;
+    }
+    // Windows SYSTEMTIME::wDayOfWeek: 0 = Sunday, 6 = Saturday.
+    if day_of_week == 0 || day_of_week == 6 {
+        return true;
+    }
+    let now_minutes = hour.saturating_mul(60).saturating_add(minute);
+    now_minutes < config.work_start_minutes || now_minutes >= config.work_end_minutes
+}
+
+#[cfg(windows)]
+pub fn is_currently_outside_work_hours(config: Config) -> bool {
+    if !config.hide_outside_work_hours {
+        return false;
+    }
+    use windows::Win32::System::SystemInformation::GetLocalTime;
+    let local = unsafe { GetLocalTime() };
+    is_outside_work_hours(config, local.wDayOfWeek, local.wHour, local.wMinute)
+}
+
+#[cfg(not(windows))]
+pub fn is_currently_outside_work_hours(_config: Config) -> bool {
+    false
 }
 #[derive(Default)]
 pub struct Settings(pub Mutex<Config>);
@@ -334,5 +426,30 @@ mod tests {
         assert!(state.save(&root.join("not-a-folder").join(FILE_NAME), &Config::default().json()).is_err());
         assert_eq!(*state.0.lock().unwrap(), config);
         std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn off_hours_policy_hides_on_weekends_and_outside_workday() {
+        let config = Config::default(); // hide=true, 09:00..18:00
+        // Weekday boundaries (Monday = 1)
+        assert!(is_outside_work_hours(config, 1, 8, 59));
+        assert!(!is_outside_work_hours(config, 1, 9, 0));
+        assert!(!is_outside_work_hours(config, 3, 14, 30));
+        assert!(!is_outside_work_hours(config, 5, 17, 59));
+        assert!(is_outside_work_hours(config, 5, 18, 0));
+        assert!(is_outside_work_hours(config, 5, 23, 12));
+        // Weekends (Saturday = 6, Sunday = 0)
+        assert!(is_outside_work_hours(config, 6, 11, 0));
+        assert!(is_outside_work_hours(config, 0, 14, 0));
+        // Disabled toggle never hides
+        let disabled = Config { hide_outside_work_hours: false, ..config };
+        assert!(!is_outside_work_hours(disabled, 0, 23, 12));
+        assert!(!is_outside_work_hours(disabled, 5, 18, 0));
+        // Custom hours via JSON
+        let custom = Config::from_json(&json!({
+            "enabled": true, "delaySeconds": 10, "hideOutsideWorkHours": true,
+            "workStart": "08:30", "workEnd": "17:30"
+        })).unwrap();
+        assert!(!is_outside_work_hours(custom, 2, 8, 30));
+        assert!(is_outside_work_hours(custom, 2, 17, 30));
     }
 }

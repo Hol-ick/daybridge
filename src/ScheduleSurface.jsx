@@ -460,7 +460,15 @@ export default function ScheduleSurface() {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     if (form.has("overlayRecoveryEnabled")) {
-      try { await saveRecoveryPreferences({enabled:form.get("overlayRecoveryEnabled")==="true",delaySeconds:Number(form.get("overlayRecoveryDelaySeconds"))}); }
+      try {
+        await saveRecoveryPreferences({
+          enabled: form.get("overlayRecoveryEnabled") === "true",
+          delaySeconds: Number(form.get("overlayRecoveryDelaySeconds")),
+          hideOutsideWorkHours: form.get("overlayHideOutsideWorkHours") !== "false",
+          workStart: String(form.get("overlayWorkStart") || "09:00"),
+          workEnd: String(form.get("overlayWorkEnd") || "18:00"),
+        });
+      }
       catch (error) { setNotice(errorMessage(error)); return; }
     }
     const nextPrivateMode = form.get("privateOverlay") === "on";

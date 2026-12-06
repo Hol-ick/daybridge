@@ -18,7 +18,7 @@ export function OverlaySettingsModal({ privateMode, onClose, showCloseButton = t
   const [activeTab, setActiveTab] = useState("schedule");
   const [privateDraft, setPrivateDraft] = useState(privateMode === true);
   useEffect(() => setPrivateDraft(privateMode === true), [privateMode]);
-  const [recovery, setRecovery] = useState(/** @type {{enabled: boolean, delaySeconds: string} | null} */ (null));
+  const [recovery, setRecovery] = useState(/** @type {{enabled: boolean, delaySeconds: string, hideOutsideWorkHours: boolean, workStart: string, workEnd: string} | null} */ (null));
   const [recoveryError, setRecoveryError] = useState("");
   useEffect(() => {
     let alive = true;
@@ -34,10 +34,18 @@ export function OverlaySettingsModal({ privateMode, onClose, showCloseButton = t
     updateSettings({ meals: nextMeals, breaks: Object.values(nextMeals).filter((item) => item.enabled).map(({ start, end, label }) => ({ start, end, label })) });
   };
   const timeConfigured = settings.timeConfigured === true;
+  const effectiveWorkStart = (timeConfigured && settings.dayStart) || recovery?.workStart || "09:00";
+  const effectiveWorkEnd = (timeConfigured && settings.dayEnd) || recovery?.workEnd || "18:00";
   return (
     <div className={`${styles.settingsModal} ${closing ? styles.settingsModalClosing : ""}`} role="dialog" aria-modal={showCloseButton} aria-label="위젯 설정" data-testid="now-focus-overlay-settings-modal" data-tauri-drag-region="false">
       <form className={styles.settingsForm} onSubmit={onSubmit} data-testid="now-focus-overlay-settings-sheet">
-        {recovery ? <><input type="hidden" name="overlayRecoveryEnabled" value={String(recovery.enabled)}/><input type="hidden" name="overlayRecoveryDelaySeconds" value={recovery.delaySeconds}/></> : null}
+        {recovery ? <>
+          <input type="hidden" name="overlayRecoveryEnabled" value={String(recovery.enabled)}/>
+          <input type="hidden" name="overlayRecoveryDelaySeconds" value={recovery.delaySeconds}/>
+          <input type="hidden" name="overlayHideOutsideWorkHours" value={String(recovery.hideOutsideWorkHours)}/>
+          <input type="hidden" name="overlayWorkStart" value={effectiveWorkStart}/>
+          <input type="hidden" name="overlayWorkEnd" value={effectiveWorkEnd}/>
+        </> : null}
         <header className={styles.settingsHeader} data-tauri-drag-region="true">
           <div>
             <strong>설정</strong>
@@ -81,6 +89,11 @@ export function OverlaySettingsModal({ privateMode, onClose, showCloseButton = t
                   <input className={styles.settingsToggleInput} name="privateOverlay" type="checkbox" checked={privateDraft} onChange={event=>setPrivateDraft(event.target.checked)} />
                   <span className={styles.settingsToggleTrack} aria-hidden="true" />
                 </label>
+                {recovery ? <label className={styles.settingsCheckbox}>
+                  <span><strong>업무 외 시간 위젯 숨기기</strong><small>평일 {effectiveWorkStart}–{effectiveWorkEnd} 외·주말에 숨깁니다. 트레이에서 다시 열 수 있어요.</small></span>
+                  <input className={styles.settingsToggleInput} type="checkbox" checked={recovery.hideOutsideWorkHours} onChange={event=>setRecovery({...recovery,hideOutsideWorkHours:event.target.checked})} />
+                  <span className={styles.settingsToggleTrack} aria-hidden="true" />
+                </label> : null}
               </section>
               <section className={styles.settingsSection} aria-label="위젯 자동 복구">
                 {recovery ? <>

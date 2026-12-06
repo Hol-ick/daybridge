@@ -44,6 +44,8 @@ const OVERLAY_CANVAS_HEIGHT: i32 = 720;
 const OVERLAY_CARD_WIDTH: i32 = 288;
 const OVERLAY_COLLAPSED_HEIGHT: i32 = 64;
 static SETTINGS_MODAL_OPEN: AtomicBool = AtomicBool::new(false);
+static MANUAL_SHOW_OVERRIDE: AtomicBool = AtomicBool::new(false);
+static AUTO_HIDDEN_OFF_HOURS: AtomicBool = AtomicBool::new(false);
 static RUNTIME_LOG_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(windows)]
@@ -477,6 +479,32 @@ fn overlay_is_off_screen(app: &tauri::AppHandle, window: &WebviewWindow) -> Resu
 fn automatic_overlay_recovery(app: &tauri::AppHandle, policy: &mut overlay_recovery::Policy, now_ms: u64) -> Result<(), String> {
     let config = *app.state::<overlay_recovery::Settings>().0.lock().map_err(|_| "위젯 복구 설정 잠금 오류")?;
     let window = app.get_webview_window("overlay").ok_or("위젯 창 없음")?;
+    let off_hours = overlay_recovery::is_currently_outside_work_hours(config);
+    if !off_hours {
+        MANUAL_SHOW_OVERRIDE.store(false, Ordering::Relaxed);
+        if AUTO_HIDDEN_OFF_HOURS.swap(false, Ordering::Relaxed) {
+            let _ = ensure_overlay_visible(app, "work_hours_started");
+            return Ok(());
+        }
+    } else if !MANUAL_SHOW_OVERRIDE.load(Ordering::Relaxed) && !SETTINGS_MODAL_OPEN.load(Ordering::Relaxed) {
+        let was_visible = window.is_visible().unwrap_or(false);
+        if was_visible || !AUTO_HIDDEN_OFF_HOURS.load(Ordering::Relaxed) {
+            let _ = window.hide();
+            AUTO_HIDDEN_OFF_HOURS.store(true, Ordering::Relaxed);
+            if was_visible {
+                let _ = append_runtime_event(
+                    app,
+                    "overlay_hidden_outside_work_hours",
+                    &json!({
+                        "workStart": overlay_recovery::format_hhmm(config.work_start_minutes),
+                        "workEnd": overlay_recovery::format_hhmm(config.work_end_minutes),
+                    })
+                    .to_string(),
+                );
+            }
+        }
+        return Ok(());
+    }
     #[cfg(windows)]
     {
         let hwnd = window.hwnd().map_err(|e| e.to_string())?;
@@ -529,7 +557,9 @@ fn dashboard_window(app: &tauri::AppHandle) -> Result<WebviewWindow, String> {
 
 fn show_dashboard_now(app: &tauri::AppHandle) -> Result<(), String> {
     if automatic_update::preparing() { return Ok(()); }
-    let _ = ensure_overlay_visible(app, "dashboard_open");
+    if !AUTO_HIDDEN_OFF_HOURS.load(Ordering::Relaxed) {
+        let _ = ensure_overlay_visible(app, "dashboard_open");
+    }
     let window = dashboard_window(app)?;
     window.unminimize().map_err(|e|e.to_string())?;
     window.show().map_err(|e|e.to_string())?;
@@ -556,6 +586,8 @@ fn show_dashboard(app: &tauri::AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn show_overlay(app: tauri::AppHandle) -> Result<bool, String> {
+    MANUAL_SHOW_OVERRIDE.store(true, Ordering::Relaxed);
+    AUTO_HIDDEN_OFF_HOURS.store(false, Ordering::Relaxed);
     ensure_overlay_visible(&app, "command")
 }
 
@@ -724,6 +756,15 @@ fn get_overlay_recovery_settings(app: tauri::AppHandle) -> Result<serde_json::Va
 fn set_overlay_recovery_settings(app: tauri::AppHandle, settings: serde_json::Value) -> Result<serde_json::Value, String> {
     let path = app_data_file(&app, overlay_recovery::FILE_NAME)?;
     let next = app.state::<overlay_recovery::Settings>().save(&path, &settings)?;
+    MANUAL_SHOW_OVERRIDE.store(false, Ordering::Relaxed);
+    if overlay_recovery::is_currently_outside_work_hours(next) {
+        if let Some(window) = app.get_webview_window("overlay") {
+            let _ = window.hide();
+        }
+        AUTO_HIDDEN_OFF_HOURS.store(true, Ordering::Relaxed);
+    } else if AUTO_HIDDEN_OFF_HOURS.swap(false, Ordering::Relaxed) {
+        let _ = ensure_overlay_visible(&app, "off_hours_setting_changed");
+    }
     let _ = app.emit("daybridge:overlay-recovery-changed", next.json());
     let _ = append_runtime_event(&app, "overlay_recovery_settings_saved", &next.json().to_string());
     Ok(next.json())
@@ -913,7 +954,29 @@ fn main() {
                     );
                 }
             }
-            let _ = ensure_overlay_visible(app.handle(), "app_setup");
+            match app_data_file(app.handle(), overlay_recovery::FILE_NAME).and_then(|path| overlay_recovery::Config::load(&path)) {
+                Ok(config) => *app.state::<overlay_recovery::Settings>().0.lock().unwrap() = config,
+                Err(error) => { let _ = append_runtime_event(app.handle(), "overlay_recovery_settings_load_error", &json!({"error":error}).to_string()); }
+            }
+            let initial_recovery_config = *app.state::<overlay_recovery::Settings>().0.lock().unwrap();
+            if overlay_recovery::is_currently_outside_work_hours(initial_recovery_config) {
+                if let Some(window) = app.get_webview_window("overlay") {
+                    let _ = window.hide();
+                }
+                AUTO_HIDDEN_OFF_HOURS.store(true, Ordering::Relaxed);
+                let _ = append_runtime_event(
+                    app.handle(),
+                    "overlay_hidden_outside_work_hours",
+                    &json!({
+                        "source": "app_setup",
+                        "workStart": overlay_recovery::format_hhmm(initial_recovery_config.work_start_minutes),
+                        "workEnd": overlay_recovery::format_hhmm(initial_recovery_config.work_end_minutes),
+                    })
+                    .to_string(),
+                );
+            } else {
+                let _ = ensure_overlay_visible(app.handle(), "app_setup");
+            }
             if let Some(window) = app.get_webview_window("overlay") {
                 if let Err(error) = remove_overlay_window_chrome(app.handle(), &window) {
                     let _ = append_runtime_event(
@@ -922,10 +985,6 @@ fn main() {
                         &json!({ "error": error }).to_string(),
                     );
                 }
-            }
-            match app_data_file(app.handle(), overlay_recovery::FILE_NAME).and_then(|path| overlay_recovery::Config::load(&path)) {
-                Ok(config) => *app.state::<overlay_recovery::Settings>().0.lock().unwrap() = config,
-                Err(error) => { let _ = append_runtime_event(app.handle(), "overlay_recovery_settings_load_error", &json!({"error":error}).to_string()); }
             }
             start_overlay_visibility_watchdog(app.handle().clone());
             let show = MenuItem::with_id(app, "show", "Daybridge 열기", true, None::<&str>)?;
@@ -952,6 +1011,8 @@ fn main() {
                         let _ = show_dashboard(app);
                     }
                     "show_overlay" => {
+                        MANUAL_SHOW_OVERRIDE.store(true, Ordering::Relaxed);
+                        AUTO_HIDDEN_OFF_HOURS.store(false, Ordering::Relaxed);
                         let _ = ensure_overlay_visible(app, "tray_menu");
                     }
                     "hide" => {
