@@ -1,6 +1,6 @@
 [package]
 name = "daybridge"
-version = "0.2.0"
+version = "0.3.0"
 description = "A floating daily quest board generated from MARU closeout."
 authors = ["Daybridge contributors"]
 edition = "2021"

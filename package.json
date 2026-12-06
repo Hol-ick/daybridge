@@ -1,6 +1,6 @@
 {
   "name": "daybridge",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Turn session-selected work into a focused, calendar-aware action list.",
   "type": "module",
