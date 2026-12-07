@@ -41,6 +41,7 @@ export type ReportBlock = (blockId: string, status: string) => unknown | Promise
 export type AddManualTask = (input: {title: string}) => unknown | Promise<unknown>;
 export interface SettingsProps {
   privateMode?: boolean;
+  hoverFade?: boolean;
   onClose?: () => void;
   showCloseButton?: boolean;
   onSubmit?: (event: SubmitEvent<HTMLFormElement>) => void | Promise<void>;

@@ -33,7 +33,7 @@
   box-shadow: 0 4px 14px rgb(0 0 0 / 14%);
   color: inherit;
   isolation: isolate;
-  transition: height .18s cubic-bezier(.2, .8, .2, 1), border-color .16s ease, box-shadow .16s ease, background-color .16s ease;
+  transition: height .18s cubic-bezier(.2, .8, .2, 1), opacity .2s cubic-bezier(.22, 1, .36, 1), border-color .16s ease, box-shadow .18s ease, background-color .16s ease;
   cursor: grab;
   touch-action: none;
 }
@@ -62,6 +62,15 @@
 .surface:hover {
   border-color: color-mix(in srgb,var(--db-ink) 25%,transparent);
   box-shadow: 0 4px 14px rgb(0 0 0 / 14%);
+}
+
+.surface.hoverFade:not(.expanded):not(:active):hover {
+  opacity: .24;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 8%);
+}
+
+.surface.hoverFade:not(.expanded):has(:focus-visible) {
+  opacity: 1;
 }
 
 .open:focus-visible,

@@ -11,13 +11,15 @@ import { loadRecoveryPreferences } from "../overlay-recovery/preferences.mjs";
 const MEAL_LABELS = { breakfast: "아침", lunch: "점심", dinner: "저녁" };
 
 /** @param {import("./ui-types").SettingsProps} props */
-export function OverlaySettingsModal({ privateMode, onClose, showCloseButton = true, onSubmit, onRefreshWidget, refreshingWidget, dailyDefaults, onDailyDefaultsChange, dailyDefaultsLoading, scheduleSettings, onScheduleSettingsChange, scheduleSettingsLoading, appearance, onAppearanceChange, storageDirectory, onStorageDirectoryChange, storageDirectoryLoading, notice = "" }) {
+export function OverlaySettingsModal({ privateMode, hoverFade = true, onClose, showCloseButton = true, onSubmit, onRefreshWidget, refreshingWidget, dailyDefaults, onDailyDefaultsChange, dailyDefaultsLoading, scheduleSettings, onScheduleSettingsChange, scheduleSettingsLoading, appearance, onAppearanceChange, storageDirectory, onStorageDirectoryChange, storageDirectoryLoading, notice = "" }) {
   /** @type {import("./ui-types").SettingsDraft} */
   const settings = scheduleSettings || { dayStart: "", dayEnd: "", timeConfigured: false, breaks: [], meals: DEFAULT_MEALS };
   const meals = settings.meals || { breakfast: {...DEFAULT_MEALS.breakfast, enabled: false}, lunch: {...DEFAULT_MEALS.lunch, enabled: false}, dinner: {...DEFAULT_MEALS.dinner, enabled: false} };
   const [activeTab, setActiveTab] = useState("schedule");
   const [privateDraft, setPrivateDraft] = useState(privateMode === true);
   useEffect(() => setPrivateDraft(privateMode === true), [privateMode]);
+  const [hoverFadeDraft, setHoverFadeDraft] = useState(hoverFade !== false);
+  useEffect(() => setHoverFadeDraft(hoverFade !== false), [hoverFade]);
   const [recovery, setRecovery] = useState(/** @type {{enabled: boolean, delaySeconds: string, hideOutsideWorkHours: boolean, workStart: string, workEnd: string} | null} */ (null));
   const [recoveryError, setRecoveryError] = useState("");
   useEffect(() => {
@@ -52,7 +54,10 @@ export function OverlaySettingsModal({ privateMode, onClose, showCloseButton = t
           </div>
           {showCloseButton ? <CloseButton label="설정 닫기" onClick={requestClose}/> : null}
         </header>
-        {activeTab !== "display" ? <input type="hidden" name="privateOverlay" value={privateDraft ? "on" : ""} /> : null}
+        {activeTab !== "display" ? <>
+          <input type="hidden" name="privateOverlay" value={privateDraft ? "on" : ""} />
+          <input type="hidden" name="hoverFadeOverlay" value={hoverFadeDraft ? "on" : ""} />
+        </> : null}
         <div className={styles.settingsLayout}>
           <nav className={styles.settingsNav} aria-label="설정 메뉴">
             <button type="button" className={activeTab === "schedule" ? styles.settingsNavActive : styles.settingsNavButton} aria-current={activeTab === "schedule" ? "page" : undefined} onClick={() => setActiveTab("schedule")}>시간표</button>
@@ -87,6 +92,11 @@ export function OverlaySettingsModal({ privateMode, onClose, showCloseButton = t
                 <label className={styles.settingsCheckbox}>
                   <span><strong>위젯에서 작업명 숨기기</strong><small>화면 공유나 자리 비움 시 작업 제목 대신 ‘집중 시간’으로 표시합니다.</small></span>
                   <input className={styles.settingsToggleInput} name="privateOverlay" type="checkbox" checked={privateDraft} onChange={event=>setPrivateDraft(event.target.checked)} />
+                  <span className={styles.settingsToggleTrack} aria-hidden="true" />
+                </label>
+                <label className={styles.settingsCheckbox}>
+                  <span><strong>마우스 올리면 반투명</strong><small>접힌 위젯에 마우스를 올리면 부드럽게 투명해져 뒤 화면을 볼 수 있습니다.</small></span>
+                  <input className={styles.settingsToggleInput} name="hoverFadeOverlay" type="checkbox" checked={hoverFadeDraft} onChange={event=>setHoverFadeDraft(event.target.checked)} />
                   <span className={styles.settingsToggleTrack} aria-hidden="true" />
                 </label>
                 {recovery ? <label className={styles.settingsCheckbox}>

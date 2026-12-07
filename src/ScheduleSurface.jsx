@@ -19,10 +19,15 @@ import { resolveNowFocus } from "./schedule/scheduler.js";
 
 const BRIDGE_URL = "http://127.0.0.1:39393";
 const OVERLAY_PRIVACY_KEY = "daybridge.overlay-private.v1";
+const OVERLAY_HOVER_FADE_KEY = "daybridge.overlay-hover-fade.v1";
 const OPEN_SETTINGS_KEY = "daybridge.open-settings.v1";
 
 function initialPrivateMode() {
   try { return localStorage.getItem(OVERLAY_PRIVACY_KEY) === "true"; } catch { return false; }
+}
+
+function initialHoverFade() {
+  try { return localStorage.getItem(OVERLAY_HOVER_FADE_KEY) !== "false"; } catch { return true; }
 }
 
 /** @param {unknown} error */
@@ -77,6 +82,15 @@ export default function ScheduleSurface() {
   }, [surface]);
   const [overlayMagnetPulse, setOverlayMagnetPulse] = useState(false);
   const [privateMode, setPrivateMode] = useState(initialPrivateMode);
+  const [hoverFade, setHoverFade] = useState(initialHoverFade);
+  useEffect(() => {
+    const onStorage = (/** @type {StorageEvent} */ event) => {
+      if (event.key === OVERLAY_PRIVACY_KEY) setPrivateMode(event.newValue === "true");
+      if (event.key === OVERLAY_HOVER_FADE_KEY) setHoverFade(event.newValue !== "false");
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
   const [notice, setNotice] = useState("");
   const pendingReports = useRef(/** @type {Map<string, {version: number, status: string}>} */ (new Map()));
   const reportVersion = useRef(0);
@@ -474,6 +488,9 @@ export default function ScheduleSurface() {
     const nextPrivateMode = form.get("privateOverlay") === "on";
     setPrivateMode(nextPrivateMode);
     try { localStorage.setItem(OVERLAY_PRIVACY_KEY, String(nextPrivateMode)); } catch { /* local privacy preference is optional */ }
+    const nextHoverFade = form.get("hoverFadeOverlay") === "on";
+    setHoverFade(nextHoverFade);
+    try { localStorage.setItem(OVERLAY_HOVER_FADE_KEY, String(nextHoverFade)); } catch { /* local hover-fade preference is optional */ }
     if (!dailyDefaultsLoaded) {
       setNotice("매일 기본 일정을 불러오는 중이에요");
       return;
@@ -543,6 +560,7 @@ export default function ScheduleSurface() {
       onMoveBlock={moveBlock}
       onDiscardBlock={discardBlock}
       settingsOpen={settingsOpen}
+      hoverFade={hoverFade}
       onOpenSettings={openSettings}
       onOpenMemoArchive={() => {
         if(isTauri()) { setArchiveOpen(true); void invoke("open_memo_archive_directory").catch(()=>{setArchiveOpen(false);setNotice("메모 보관함을 열지 못했어요");}); }
@@ -588,6 +606,7 @@ export default function ScheduleSurface() {
     {settingsOpen ? <OverlaySettingsModal
       showCloseButton={false}
       privateMode={privateMode}
+      hoverFade={hoverFade}
       onClose={() => setSettingsOpen(false)}
       onSubmit={saveSettings}
       onRefreshWidget={refreshWidget}
