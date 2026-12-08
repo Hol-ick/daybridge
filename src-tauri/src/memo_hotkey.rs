@@ -31,32 +31,58 @@ pub fn memo_shortcut_status(state: tauri::State<MemoHotkey>) -> Result<String, S
 
 #[cfg(windows)]
 fn run(app: tauri::AppHandle, stop: Arc<AtomicBool>, status: Arc<Mutex<String>>) {
-    use windows::Win32::UI::{Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_CONTROL, MOD_NOREPEAT, VK_D}, WindowsAndMessaging::{PeekMessageW, MSG, PM_REMOVE, WM_HOTKEY}};
-    const ID: i32 = 0x4442;
+    use tauri::Emitter;
+    use windows::Win32::UI::{
+        Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, VK_D},
+        WindowsAndMessaging::{PeekMessageW, MSG, PM_REMOVE, WM_HOTKEY},
+    };
+    const MEMO_ID: i32 = 0x4442;
+    const FADE_HOLD_ID: i32 = 0x4443;
     // A thread-owned hotkey avoids exchanging HWND values between crates.
-    let registration = unsafe { RegisterHotKey(None, ID, MOD_CONTROL | MOD_NOREPEAT, u32::from(VK_D.0)) };
-    if let Err(error) = registration {
-        if let Ok(mut value) = status.lock() { *value = "unavailable".into(); }
-        let _ = super::append_runtime_event(&app, "memo_shortcut_registration_failed", &serde_json::json!({"error": error.to_string()}).to_string());
+    let memo_registered = match unsafe { RegisterHotKey(None, MEMO_ID, MOD_CONTROL | MOD_NOREPEAT, u32::from(VK_D.0)) } {
+        Ok(()) => {
+            if let Ok(mut value) = status.lock() { *value = "registered".into(); }
+            let _ = super::append_runtime_event(&app, "memo_shortcut_registered", "{}");
+            true
+        }
+        Err(error) => {
+            if let Ok(mut value) = status.lock() { *value = "unavailable".into(); }
+            let _ = super::append_runtime_event(&app, "memo_shortcut_registration_failed", &serde_json::json!({"error": error.to_string()}).to_string());
+            false
+        }
+    };
+    let fade_registered = match unsafe { RegisterHotKey(None, FADE_HOLD_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, u32::from(VK_D.0)) } {
+        Ok(()) => {
+            let _ = super::append_runtime_event(&app, "overlay_fade_shortcut_registered", "{\"shortcut\":\"Ctrl+Alt+D\"}");
+            true
+        }
+        Err(error) => {
+            let _ = super::append_runtime_event(&app, "overlay_fade_shortcut_registration_failed", &serde_json::json!({"shortcut":"Ctrl+Alt+D","error": error.to_string()}).to_string());
+            false
+        }
+    };
+    if !memo_registered && !fade_registered {
         return;
     }
-    if let Ok(mut value) = status.lock() { *value = "registered".into(); }
-    let _ = super::append_runtime_event(&app, "memo_shortcut_registered", "{}");
     while !stop.load(Ordering::Acquire) {
         let mut message = MSG::default();
         while unsafe { PeekMessageW(&mut message, None, WM_HOTKEY, WM_HOTKEY, PM_REMOVE).as_bool() } {
-            if message.wParam.0 == ID as usize {
+            if memo_registered && message.wParam.0 == MEMO_ID as usize {
                 let target = app.clone();
                 let _ = app.run_on_main_thread(move || {
                     if let Err(error) = super::quick_memo::show(&target) {
                         let _ = super::append_runtime_event(&target, "quick_memo_open_failed", &serde_json::json!({"error": error}).to_string());
                     }
                 });
+            } else if fade_registered && message.wParam.0 == FADE_HOLD_ID as usize {
+                let _ = app.emit("daybridge:overlay-fade-hold-toggle", ());
+                let _ = super::append_runtime_event(&app, "overlay_fade_hold_shortcut_triggered", "{}");
             }
         }
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
-    let _ = unsafe { UnregisterHotKey(None, ID) };
+    if memo_registered { let _ = unsafe { UnregisterHotKey(None, MEMO_ID) }; }
+    if fade_registered { let _ = unsafe { UnregisterHotKey(None, FADE_HOLD_ID) }; }
 }
 
 #[cfg(not(windows))]

@@ -64,12 +64,13 @@
   box-shadow: 0 4px 14px rgb(0 0 0 / 14%);
 }
 
-.surface.hoverFade:not(.expanded):not(:active):hover {
+.surface.hoverFade:not(.expanded):not(:active):hover,
+.surface.fadeHold:not(.expanded):not(:active) {
   opacity: .24;
   box-shadow: 0 2px 8px rgb(0 0 0 / 8%);
 }
 
-.surface.hoverFade:not(.expanded):has(:focus-visible) {
+.surface.hoverFade:not(.expanded):not(.fadeHold):has(:focus-visible) {
   opacity: 1;
 }
 

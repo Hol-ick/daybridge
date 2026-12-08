@@ -11,7 +11,7 @@ import { loadRecoveryPreferences } from "../overlay-recovery/preferences.mjs";
 const MEAL_LABELS = { breakfast: "아침", lunch: "점심", dinner: "저녁" };
 
 /** @param {import("./ui-types").SettingsProps} props */
-export function OverlaySettingsModal({ privateMode, hoverFade = true, onClose, showCloseButton = true, onSubmit, onRefreshWidget, refreshingWidget, dailyDefaults, onDailyDefaultsChange, dailyDefaultsLoading, scheduleSettings, onScheduleSettingsChange, scheduleSettingsLoading, appearance, onAppearanceChange, storageDirectory, onStorageDirectoryChange, storageDirectoryLoading, notice = "" }) {
+export function OverlaySettingsModal({ privateMode, hoverFade = true, fadeHoldMinutes = 10, onClose, showCloseButton = true, onSubmit, onRefreshWidget, refreshingWidget, dailyDefaults, onDailyDefaultsChange, dailyDefaultsLoading, scheduleSettings, onScheduleSettingsChange, scheduleSettingsLoading, appearance, onAppearanceChange, storageDirectory, onStorageDirectoryChange, storageDirectoryLoading, notice = "" }) {
   /** @type {import("./ui-types").SettingsDraft} */
   const settings = scheduleSettings || { dayStart: "", dayEnd: "", timeConfigured: false, breaks: [], meals: DEFAULT_MEALS };
   const meals = settings.meals || { breakfast: {...DEFAULT_MEALS.breakfast, enabled: false}, lunch: {...DEFAULT_MEALS.lunch, enabled: false}, dinner: {...DEFAULT_MEALS.dinner, enabled: false} };
@@ -20,6 +20,8 @@ export function OverlaySettingsModal({ privateMode, hoverFade = true, onClose, s
   useEffect(() => setPrivateDraft(privateMode === true), [privateMode]);
   const [hoverFadeDraft, setHoverFadeDraft] = useState(hoverFade !== false);
   useEffect(() => setHoverFadeDraft(hoverFade !== false), [hoverFade]);
+  const [fadeHoldMinutesDraft, setFadeHoldMinutesDraft] = useState(String(fadeHoldMinutes || 10));
+  useEffect(() => setFadeHoldMinutesDraft(String(fadeHoldMinutes || 10)), [fadeHoldMinutes]);
   const [recovery, setRecovery] = useState(/** @type {{enabled: boolean, delaySeconds: string, hideOutsideWorkHours: boolean, workStart: string, workEnd: string} | null} */ (null));
   const [recoveryError, setRecoveryError] = useState("");
   useEffect(() => {
@@ -57,6 +59,7 @@ export function OverlaySettingsModal({ privateMode, hoverFade = true, onClose, s
         {activeTab !== "display" ? <>
           <input type="hidden" name="privateOverlay" value={privateDraft ? "on" : ""} />
           <input type="hidden" name="hoverFadeOverlay" value={hoverFadeDraft ? "on" : ""} />
+          <input type="hidden" name="fadeHoldMinutes" value={fadeHoldMinutesDraft} />
         </> : null}
         <div className={styles.settingsLayout}>
           <nav className={styles.settingsNav} aria-label="설정 메뉴">
@@ -99,6 +102,15 @@ export function OverlaySettingsModal({ privateMode, hoverFade = true, onClose, s
                   <input className={styles.settingsToggleInput} name="hoverFadeOverlay" type="checkbox" checked={hoverFadeDraft} onChange={event=>setHoverFadeDraft(event.target.checked)} />
                   <span className={styles.settingsToggleTrack} aria-hidden="true" />
                 </label>
+                <div className={styles.settingsSubRow}>
+                  <label className={`${styles.settingsField} ${styles.settingsInterval}`}>
+                    <span>단축키(Ctrl+Alt+D) 반투명 유지</span>
+                    <span className={styles.intervalValue}>
+                      <input type="number" name="fadeHoldMinutes" min="1" max="180" step="1" required value={fadeHoldMinutesDraft} onChange={event=>setFadeHoldMinutesDraft(event.target.value)} />
+                      <span>분</span>
+                    </span>
+                  </label>
+                </div>
                 {recovery ? <label className={styles.settingsCheckbox}>
                   <span><strong>업무 외 시간 위젯 숨기기</strong><small>평일 {effectiveWorkStart}–{effectiveWorkEnd} 외·주말에 숨깁니다. 트레이에서 다시 열 수 있어요.</small></span>
                   <input className={styles.settingsToggleInput} type="checkbox" checked={recovery.hideOutsideWorkHours} onChange={event=>setRecovery({...recovery,hideOutsideWorkHours:event.target.checked})} />

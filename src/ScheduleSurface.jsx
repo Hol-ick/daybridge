@@ -20,6 +20,7 @@ import { resolveNowFocus } from "./schedule/scheduler.js";
 const BRIDGE_URL = "http://127.0.0.1:39393";
 const OVERLAY_PRIVACY_KEY = "daybridge.overlay-private.v1";
 const OVERLAY_HOVER_FADE_KEY = "daybridge.overlay-hover-fade.v1";
+const OVERLAY_FADE_HOLD_MINUTES_KEY = "daybridge.overlay-fade-hold-minutes.v1";
 const OPEN_SETTINGS_KEY = "daybridge.open-settings.v1";
 
 function initialPrivateMode() {
@@ -28,6 +29,16 @@ function initialPrivateMode() {
 
 function initialHoverFade() {
   try { return localStorage.getItem(OVERLAY_HOVER_FADE_KEY) !== "false"; } catch { return true; }
+}
+
+/** @param {unknown} value */
+function clampFadeHoldMinutes(value) {
+  const n = Math.round(Number(value));
+  return Number.isFinite(n) && n >= 1 && n <= 180 ? n : 10;
+}
+
+function initialFadeHoldMinutes() {
+  try { return clampFadeHoldMinutes(localStorage.getItem(OVERLAY_FADE_HOLD_MINUTES_KEY)); } catch { return 10; }
 }
 
 /** @param {unknown} error */
@@ -83,14 +94,48 @@ export default function ScheduleSurface() {
   const [overlayMagnetPulse, setOverlayMagnetPulse] = useState(false);
   const [privateMode, setPrivateMode] = useState(initialPrivateMode);
   const [hoverFade, setHoverFade] = useState(initialHoverFade);
+  const [fadeHoldMinutes, setFadeHoldMinutes] = useState(initialFadeHoldMinutes);
+  const [fadeHoldUntil, setFadeHoldUntil] = useState(/** @type {number | null} */ (null));
+  const fadeHoldMinutesRef = useRef(fadeHoldMinutes);
+  fadeHoldMinutesRef.current = fadeHoldMinutes;
+  const toggleFadeHold = useCallback(() => {
+    setFadeHoldUntil((current) => (current && current > Date.now() ? null : Date.now() + fadeHoldMinutesRef.current * 60_000));
+  }, []);
   useEffect(() => {
     const onStorage = (/** @type {StorageEvent} */ event) => {
       if (event.key === OVERLAY_PRIVACY_KEY) setPrivateMode(event.newValue === "true");
       if (event.key === OVERLAY_HOVER_FADE_KEY) setHoverFade(event.newValue !== "false");
+      if (event.key === OVERLAY_FADE_HOLD_MINUTES_KEY) setFadeHoldMinutes(clampFadeHoldMinutes(event.newValue));
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
   }, []);
+  useEffect(() => {
+    if (surface !== "overlay") return;
+    const onKeyDown = (/** @type {KeyboardEvent} */ event) => {
+      if (event.ctrlKey && event.altKey && !event.shiftKey && (event.code === "KeyD" || event.key.toLowerCase() === "d")) {
+        event.preventDefault();
+        toggleFadeHold();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    if (!isTauri()) return () => window.removeEventListener("keydown", onKeyDown);
+    let disposed = false;
+    let unlisten = () => {};
+    void listen("daybridge:overlay-fade-hold-toggle", () => toggleFadeHold()).then(stop => { if (disposed) stop(); else unlisten = stop; });
+    return () => {
+      disposed = true;
+      unlisten();
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [surface, toggleFadeHold]);
+  useEffect(() => {
+    if (!fadeHoldUntil) return;
+    const remaining = fadeHoldUntil - Date.now();
+    if (remaining <= 0) { setFadeHoldUntil(null); return; }
+    const timer = window.setTimeout(() => setFadeHoldUntil(null), remaining);
+    return () => window.clearTimeout(timer);
+  }, [fadeHoldUntil]);
   const [notice, setNotice] = useState("");
   const pendingReports = useRef(/** @type {Map<string, {version: number, status: string}>} */ (new Map()));
   const reportVersion = useRef(0);
@@ -491,6 +536,11 @@ export default function ScheduleSurface() {
     const nextHoverFade = form.get("hoverFadeOverlay") === "on";
     setHoverFade(nextHoverFade);
     try { localStorage.setItem(OVERLAY_HOVER_FADE_KEY, String(nextHoverFade)); } catch { /* local hover-fade preference is optional */ }
+    if (form.has("fadeHoldMinutes")) {
+      const nextFadeHoldMinutes = clampFadeHoldMinutes(form.get("fadeHoldMinutes"));
+      setFadeHoldMinutes(nextFadeHoldMinutes);
+      try { localStorage.setItem(OVERLAY_FADE_HOLD_MINUTES_KEY, String(nextFadeHoldMinutes)); } catch { /* local fade-hold preference is optional */ }
+    }
     if (!dailyDefaultsLoaded) {
       setNotice("매일 기본 일정을 불러오는 중이에요");
       return;
@@ -561,6 +611,8 @@ export default function ScheduleSurface() {
       onDiscardBlock={discardBlock}
       settingsOpen={settingsOpen}
       hoverFade={hoverFade}
+      fadeHoldMinutes={fadeHoldMinutes}
+      fadeHoldActive={Boolean(fadeHoldUntil)}
       onOpenSettings={openSettings}
       onOpenMemoArchive={() => {
         if(isTauri()) { setArchiveOpen(true); void invoke("open_memo_archive_directory").catch(()=>{setArchiveOpen(false);setNotice("메모 보관함을 열지 못했어요");}); }
@@ -607,6 +659,7 @@ export default function ScheduleSurface() {
       showCloseButton={false}
       privateMode={privateMode}
       hoverFade={hoverFade}
+      fadeHoldMinutes={fadeHoldMinutes}
       onClose={() => setSettingsOpen(false)}
       onSubmit={saveSettings}
       onRefreshWidget={refreshWidget}

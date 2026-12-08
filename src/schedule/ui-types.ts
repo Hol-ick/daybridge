@@ -42,6 +42,7 @@ export type AddManualTask = (input: {title: string}) => unknown | Promise<unknow
 export interface SettingsProps {
   privateMode?: boolean;
   hoverFade?: boolean;
+  fadeHoldMinutes?: number;
   onClose?: () => void;
   showCloseButton?: boolean;
   onSubmit?: (event: SubmitEvent<HTMLFormElement>) => void | Promise<void>;
@@ -75,6 +76,7 @@ export interface OverlayProps extends Omit<SettingsProps, "onClose" | "onSubmit"
   onCloseMemoArchive?: () => void;
   onCloseSettings?: () => void;
   onSaveSettings?: SettingsProps["onSubmit"];
+  fadeHoldActive?: boolean;
   magnetPulse?: boolean;
 }
 export type DragEvent = MouseEvent<HTMLElement> & {pointerId?: number};
