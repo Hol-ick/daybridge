@@ -56,12 +56,13 @@ function OverlayTitle({ children, className = "", ...props }) {
 }
 
 /** @param {import("./ui-types").ScheduleItemProps} props */
-function OverlayScheduleItem({ block, reporting = false, privateMode, onMove, canDiscard = false, onStatusChange, onScheduleDragStart, onKeyboardMove, draggingBlockId, dropTargetId, dropPosition, swapRole, swapDirection, suppressClickRef }) {
+function OverlayScheduleItem({ block, reporting = false, privateMode, onMove, canDiscard = false, onStatusChange, onOpenTaskPath, onScheduleDragStart, onKeyboardMove, draggingBlockId, dropTargetId, dropPosition, swapRole, swapDirection, suppressClickRef }) {
   const kind = scheduleBlockKind(block);
   const status = block?.status;
   const actionable = kind === "focus" && !["completed", "deferred", "skipped"].includes(status || "planned");
   const start = formatTime(block?.startAt ?? block?.start ?? block?.startTime);
   const title = privateMode && kind === "focus" ? "집중 시간" : scheduleBlockTitle(block);
+  const launchPath = String(block?.launchPath || block?.taskMetadata?.launchPath || "").trim();
   const label = start;
   const draggable = !reporting && kind === "focus" && (canDiscard || actionable && typeof onMove === "function");
   const clickable = kind === "focus" && typeof onStatusChange === "function";
@@ -86,11 +87,18 @@ function OverlayScheduleItem({ block, reporting = false, privateMode, onMove, ca
     onStatusChange?.(block.id, nextBlockStatus(status));
   };
 
+  const handleContextMenu = (/** @type {import("react").MouseEvent<HTMLLIElement>} */ event) => {
+    event.preventDefault();
+    if (!launchPath) return;
+    void onOpenTaskPath?.(launchPath, title);
+  };
+
   return (
     <li
       className={[styles.compactBlock, styles[kind], status === "completed" ? styles.completed : "", draggingBlockId === block?.id ? styles.dragging : "", dropTargetId === block?.id ? styles.dropTarget : "", dropTargetId === block?.id && dropPosition ? styles[`drop${dropPosition[0].toUpperCase()}${dropPosition.slice(1)}`] : "", swapRole === "source" ? styles.swapSource : "", swapRole === "target" ? styles.swapTarget : "", swapRole === "target" && swapDirection ? styles[`swapTarget${swapDirection[0].toUpperCase()}${swapDirection.slice(1)}`] : ""].filter(Boolean).join(" ")}
       data-testid={`now-focus-overlay-block-${block?.id ?? "unknown"}`}
       data-block-id={block?.id ?? ""}
+      data-has-launch-path={launchPath ? "true" : "false"}
       data-drag-enabled={draggable ? "true" : "false"}
       data-dragging={draggingBlockId === block?.id ? "true" : "false"}
       data-drop-target={dropTargetId === block?.id ? "true" : "false"}
@@ -99,17 +107,22 @@ function OverlayScheduleItem({ block, reporting = false, privateMode, onMove, ca
       data-status={status || "planned"}
       role={clickable ? "button" : undefined}
       aria-busy={reporting || undefined}
-      aria-label={clickable ? `${title} · ${blockStatusLabel(status)} · 클릭하여 상태 변경` : title}
+      aria-label={clickable ? `${title} · ${blockStatusLabel(status)} · 클릭하여 상태 변경${launchPath ? " · 우클릭하여 파일 열기" : ""}` : title}
+      title={launchPath ? "우클릭하여 연결된 파일 열기" : undefined}
       tabIndex={clickable ? 0 : undefined}
       onKeyDown={handleKeyDown}
       onClick={clickable ? handleClick : undefined}
+      onContextMenu={handleContextMenu}
       onPointerDown={draggable ? (event) => onScheduleDragStart(event, block) : undefined}
       onMouseDown={draggable ? (event) => onScheduleDragStart(event, block) : undefined}
       data-tauri-drag-region="false"
     >
       <div className={styles.compactBlockTop}>
         {label ? <span className={styles.compactBlockTime}>{label}</span> : <span aria-hidden="true" />}
-        {clickable ? <span className={styles.compactBlockStatus} data-testid={`now-focus-overlay-status-${block.id}`}>{blockStatusLabel(status)}</span> : null}
+        <span className={styles.compactBlockMeta}>
+          {launchPath ? <span className={styles.launchBadge} aria-hidden="true" title="우클릭하여 연결된 파일 열기">↗</span> : null}
+          {clickable ? <span className={styles.compactBlockStatus} data-testid={`now-focus-overlay-status-${block.id}`}>{blockStatusLabel(status)}</span> : null}
+        </span>
       </div>
       <OverlayTitle className={styles.compactBlockTitle} title={title} aria-label={title}>{title}</OverlayTitle>
     </li>
@@ -122,7 +135,7 @@ function OverlayScheduleItem({ block, reporting = false, privateMode, onMove, ca
  * It owns no timer or state: the host decides which block is current.
  */
 /** @param {import("./ui-types").OverlayProps} props */
-export default function NowFocusOverlay({ schedule, nowFocus, onReportBlock, pendingReportIds = [], onAddManualTask, onMoveBlock, onDiscardBlock, settingsOpen = false, archiveOpen = false, onCloseMemoArchive, onOpenSettings, onOpenMemoArchive, onCloseSettings, onSaveSettings, onRefreshWidget, refreshingWidget = false, privateMode = false, hoverFade = true, fadeHoldMinutes = 10, fadeHoldActive = false, dailyDefaults = [], onDailyDefaultsChange, dailyDefaultsLoading = false, scheduleSettings = {}, onScheduleSettingsChange, scheduleSettingsLoading = false, appearance = {}, onAppearanceChange, notice = "", storageDirectory = "", onStorageDirectoryChange, storageDirectoryLoading = false, magnetPulse = false }) {
+export default function NowFocusOverlay({ schedule, nowFocus, onReportBlock, onOpenTaskPath, pendingReportIds = [], onAddManualTask, onMoveBlock, onDiscardBlock, settingsOpen = false, archiveOpen = false, onCloseMemoArchive, onOpenSettings, onOpenMemoArchive, onCloseSettings, onSaveSettings, onRefreshWidget, refreshingWidget = false, privateMode = false, hoverFade = true, fadeHoldMinutes = 10, fadeHoldActive = false, dailyDefaults = [], onDailyDefaultsChange, dailyDefaultsLoading = false, scheduleSettings = {}, onScheduleSettingsChange, scheduleSettingsLoading = false, appearance = {}, onAppearanceChange, notice = "", storageDirectory = "", onStorageDirectoryChange, storageDirectoryLoading = false, magnetPulse = false }) {
   const modalOpen = settingsOpen;
   const dragRef = useRef(/** @type {{point: {x: number, y: number} | null, inputType: string | null, cleanup: (() => void) | null, suppressClick: boolean}} */ ({ point: null, inputType: null, cleanup: null, suppressClick: false }));
   const pointerDragRef = useRef(/** @type {import("./ui-types").PointerDragState} */ ({ blockId: "", block: null, element: null, inputType: null, pointerId: null, startX: 0, startY: 0, offsetX: 0, offsetY: 0, width: 0, height: 0, started: false, cleanup: null }));
@@ -548,6 +561,7 @@ export default function NowFocusOverlay({ schedule, nowFocus, onReportBlock, pen
                   onMove={onMoveBlock}
                   canDiscard={typeof onDiscardBlock === "function"}
                   onStatusChange={onReportBlock}
+                  onOpenTaskPath={onOpenTaskPath}
                   onScheduleDragStart={handleScheduleDragStart}
                   onKeyboardMove={handleKeyboardMove}
                   draggingBlockId={draggingBlockId}

@@ -65,6 +65,7 @@ export interface OverlayProps extends Omit<SettingsProps, "onClose" | "onSubmit"
   schedule?: UiSchedule | null;
   nowFocus?: NowFocus | null;
   onReportBlock?: ReportBlock;
+  onOpenTaskPath?: (path: string, title?: string) => unknown | Promise<unknown>;
   pendingReportIds?: string[];
   onAddManualTask?: AddManualTask;
   onMoveBlock?: MoveBlock;
@@ -104,6 +105,7 @@ export interface ScheduleItemProps {
   onMove?: MoveBlock;
   canDiscard?: boolean;
   onStatusChange?: ReportBlock;
+  onOpenTaskPath?: (path: string, title?: string) => unknown | Promise<unknown>;
   onScheduleDragStart: (event: DragEvent, block: UiBlock) => void;
   onKeyboardMove?: (id: string, key: string) => Promise<void>;
   draggingBlockId: string;

@@ -188,6 +188,8 @@
 .compactBlock[data-drag-enabled="true"] { cursor: grab; touch-action: none; }
 .compactBlock[data-drag-enabled="true"]:active { cursor: grabbing; }
 .compactBlock[data-drag-enabled="true"]:focus-visible { border-color: color-mix(in srgb,var(--db-accent) 82%,transparent); box-shadow: 0 0 0 2px color-mix(in srgb,var(--db-accent) 18%,transparent); }
+.compactBlockMeta { display: inline-flex; align-items: center; gap: 4px; }
+.launchBadge { color: var(--db-accent); font-size: 10px; line-height: 1; opacity: .82; }
 .compactBlock.dragging { opacity: .25; border-style: dashed; border-color: color-mix(in srgb,var(--db-accent) 48%,transparent); background: color-mix(in srgb,var(--db-accent) 5%,transparent); }
 .compactBlock.dropTarget { z-index: 2; border-color: color-mix(in srgb,var(--db-accent) 86%,transparent); background: color-mix(in srgb,var(--db-accent) 13%,transparent); animation: overlay-drop-target-pulse .78s ease-in-out infinite; }
 .compactBlock.dropBefore::before,

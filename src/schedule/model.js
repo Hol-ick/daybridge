@@ -131,6 +131,7 @@ export function toTaskCandidate(quest) {
     sourceRefs: safeSourceRefs(quest.sourceRefs),
     ...(safeSourceRefs([quest.sourcePath])[0] ? { sourcePath: safeSourceRefs([quest.sourcePath])[0] } : {}),
     ...(typeof quest.sourceLabel === "string" ? { sourceLabel: quest.sourceLabel.slice(0, 80) } : {}),
+    ...(typeof quest.launchPath === "string" && quest.launchPath.trim() ? { launchPath: quest.launchPath.trim().replace(/^"+|"+$/g, "").replace(/[\x00-\x1f\x7f]/g, "").slice(0, 500) } : {}),
     ...(typeof quest.carryoverCount === "number" && Number.isInteger(quest.carryoverCount) && quest.carryoverCount >= 0 ? { carryoverCount: quest.carryoverCount } : {}),
     ...(DATE_PATTERN.test(quest.carryoverSourceDate || "") ? { carryoverSourceDate: quest.carryoverSourceDate } : {}),
   };

@@ -110,3 +110,21 @@ test("monthly_nth_weekday matches specific Nth weekday and last weekday of month
   assert.equal(matchesRoutineDate(lastWednesday, "2026-12-23"), false);
   assert.equal(matchesRoutineDate(lastWednesday, "2026-12-30"), true);
 });
+
+test("routine launchPath is preserved into task candidates", () => {
+  const candidates = buildRoutineCandidates({
+    date: "2026-12-10",
+    board: { quests: [] },
+    routines: [{
+      id: "expense-sheet",
+      title: "경비처리 작성",
+      estimateMinutes: 25,
+      frequency: /** @type {const} */ ("daily"),
+      days: [0, 1, 2, 3, 4, 5, 6],
+      launchPath: '"C:\\Work\\expense.xlsx"',
+      enabled: true,
+    }],
+  });
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0].launchPath, "C:\\Work\\expense.xlsx");
+});

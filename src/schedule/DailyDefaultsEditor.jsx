@@ -208,6 +208,15 @@ export default function DailyDefaultsEditor({ value = [], onChange, loading = fa
                     </div>
                   ) : null}
                 </div>
+                <div className={styles.pathRow}>
+                  <input
+                    className={styles.pathInput}
+                    value={item.launchPath || ""}
+                    placeholder="우클릭 시 열 파일·폴더 경로 (선택, 예: C:\...\문서.xlsx)"
+                    aria-label={`${item.title} 실행 파일 경로`}
+                    onChange={(event) => onChange?.(updateItem(routines, item.id, { launchPath: event.target.value.slice(0, 500) }))}
+                  />
+                </div>
               </div>
             );
           })}

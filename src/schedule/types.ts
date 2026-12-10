@@ -38,6 +38,7 @@ export interface TaskCandidate {
   sourceRefs: string[];
   sourcePath?: string;
   sourceLabel?: string;
+  launchPath?: string;
   carryoverCount?: number;
   carryoverSourceDate?: string;
 }
@@ -73,6 +74,7 @@ export interface ScheduleBlock {
   priority?: QuestPriority;
   sourceKind?: TaskCandidate["sourceKind"];
   category?: string | null;
+  launchPath?: string;
   sourceIds?: string[];
   userPositioned?: boolean;
   updatedAt?: string;
@@ -114,6 +116,7 @@ export interface Routine {
   anchorMonth?: number;
   enabled?: boolean;
   category?: string;
+  launchPath?: string;
 }
 export interface CarryoverCandidate extends TaskCandidateInput {
   title: string;

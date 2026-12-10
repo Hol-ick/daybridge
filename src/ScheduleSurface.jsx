@@ -3,7 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import MemoArchivePanel from "./memo/MemoArchivePanel.jsx";
 import { useAppActions, useAppState } from "./AppContext.jsx";
-import { bindOverlayMagnet, currentSurface, openDashboardSettings, placeOverlayInCorner } from "./desktopWindow.js";
+import { bindOverlayMagnet, currentSurface, openDashboardSettings, openTaskPath, placeOverlayInCorner } from "./desktopWindow.js";
 import Item from "./todometer/components/Item.jsx";
 import NowFocusOverlay, { OverlaySettingsModal } from "./schedule/NowFocusOverlay.jsx";
 import ScheduleDashboard from "./schedule/ScheduleDashboard.jsx";
@@ -598,6 +598,15 @@ export default function ScheduleSurface() {
     void listen("daybridge:schedule-changed", () => { void loadSchedule({quiet:true}); }).then(unlisten=>{if(disposed)unlisten();else stop=unlisten;});
     return()=>{disposed=true;stop();};
   },[loadSchedule]);
+  const handleOpenTaskPath = useCallback(async (/** @type {string} */ path) => {
+    try {
+      const opened = await openTaskPath(path);
+      if (opened) setNotice("연결된 파일을 열었어요");
+    } catch (error) {
+      recordRuntimeEvent("task_path_open_error", { error: errorMessage(error), surface });
+      setNotice(errorMessage(error) || "파일을 열지 못했어요");
+    }
+  }, [surface]);
   if (surface === "archive") return <MemoArchivePanel onClose={async() => { if(isTauri()) await invoke("close_memo_archive"); else window.close(); }} onAddTask={addManualTask} />;
   if (surface === "overlay") {
     return <NowFocusOverlay
@@ -605,6 +614,7 @@ export default function ScheduleSurface() {
       nowFocus={displayedNowFocus}
       privateMode={privateMode}
       onReportBlock={(blockId, status) => { void reportBlock(blockId, status); }}
+      onOpenTaskPath={handleOpenTaskPath}
       pendingReportIds={pendingReportIds}
       onAddManualTask={addManualTask}
       onMoveBlock={moveBlock}

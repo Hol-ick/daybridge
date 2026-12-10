@@ -605,6 +605,50 @@ async fn open_dashboard_settings(app: tauri::AppHandle) -> Result<(), String> {
     }).await.map_err(|e|e.to_string())?
 }
 
+fn validate_task_launch_path(raw: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim().trim_matches('"').trim();
+    if trimmed.is_empty() || trimmed.chars().any(|ch| ch.is_control()) {
+        return Err("실행할 파일 경로가 비어 있거나 올바르지 않습니다.".to_string());
+    }
+    let candidate = PathBuf::from(trimmed);
+    if !candidate.is_absolute() {
+        return Err("절대 경로만 실행할 수 있습니다.".to_string());
+    }
+    if !candidate.exists() {
+        return Err("설정된 경로를 찾을 수 없습니다.".to_string());
+    }
+    Ok(candidate)
+}
+
+#[tauri::command]
+fn open_task_path(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::{w, PCWSTR};
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let target = validate_task_launch_path(&path)?;
+        let wide: Vec<u16> = target.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let result = unsafe {
+            ShellExecuteW(None, w!("open"), PCWSTR(wide.as_ptr()), None, None, SW_SHOWNORMAL)
+        };
+        if (result.0 as isize) <= 32 {
+            let _ = append_runtime_event(&app, "task_path_open_failed", &json!({"code": result.0 as isize}).to_string());
+            return Err("설정된 경로를 열지 못했습니다.".to_string());
+        }
+        let ext = target.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let _ = append_runtime_event(&app, "task_path_opened", &json!({"isDir": target.is_dir(), "ext": ext}).to_string());
+        return Ok(());
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, path);
+        Err("파일 경로 실행은 Windows에서만 지원합니다.".to_string())
+    }
+}
+
 #[tauri::command]
 fn open_daybridge_data_directory(path: Option<String>) -> Result<(), String> {
     #[cfg(windows)]
@@ -1058,6 +1102,7 @@ fn main() {
             open_dashboard,
             open_dashboard_settings,
             open_daybridge_data_directory,
+            open_task_path,
             show_overlay,
             get_overlay_position,
             save_overlay_position,
@@ -1173,6 +1218,16 @@ mod tests {
             (0, 0),
             (1920, 1040),
         ));
+    }
+
+    #[test]
+    fn task_launch_path_requires_existing_absolute_path() {
+        assert!(super::validate_task_launch_path("").is_err());
+        assert!(super::validate_task_launch_path("relative\\file.txt").is_err());
+        assert!(super::validate_task_launch_path("C:\\nonexistent_daybridge_path_xyz_999.txt").is_err());
+        let existing = std::env::temp_dir();
+        let quoted = format!("\"{}\"", existing.display());
+        assert_eq!(super::validate_task_launch_path(&quoted).unwrap(), existing);
     }
 
 }

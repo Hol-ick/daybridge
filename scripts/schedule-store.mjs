@@ -45,6 +45,11 @@ function normalizeSettings(input = {}) {
   return normalizeScheduleSettings(legacyImplicitDefault ? { ...candidate, timeConfigured: false } : candidate);
 }
 
+function sanitizeLaunchPath(value, limit = 500) {
+  if (typeof value !== "string") return "";
+  return value.trim().replace(/^"+|"+$/g, "").replace(/[\u0000-\u001f\u007f]/g, "").slice(0, limit);
+}
+
 function sanitizeValue(value, limit = 600) {
   if (typeof value === "string") return sanitizeText(value, limit);
   if (Array.isArray(value)) return value.map((item) => sanitizeValue(item, limit));
@@ -53,6 +58,11 @@ function sanitizeValue(value, limit = 600) {
   for (const [key, item] of Object.entries(value)) {
     // Calendar event metadata must never become Daybridge persistence or a handoff payload.
     if (/^(calendar|event|attendee|attendees|description|location|organizer|creator|conference|htmlLink|recurrence|reminder)/i.test(key)) continue;
+    if (key === "launchPath") {
+      const cleanedPath = sanitizeLaunchPath(item);
+      if (cleanedPath) result[key] = cleanedPath;
+      continue;
+    }
     result[key] = sanitizeValue(item, limit);
   }
   return result;
@@ -169,6 +179,7 @@ function normalizeDailyDefault(raw, index) {
   const intervalMonths = Number.isInteger(rawInterval) && rawInterval >= 1 && rawInterval <= 12 ? rawInterval : 3;
   const rawAnchor = Number(candidate.anchorMonth);
   const anchorMonth = Number.isInteger(rawAnchor) && rawAnchor >= 1 && rawAnchor <= 12 ? rawAnchor : 1;
+  const launchPath = sanitizeLaunchPath(candidate.launchPath);
   if (!id || !title) return null;
   if ((frequency === "daily" || frequency === "weekly") && !days.length) return null;
   return {
@@ -183,6 +194,7 @@ function normalizeDailyDefault(raw, index) {
     weekendPolicy,
     intervalMonths,
     anchorMonth,
+    ...(launchPath ? { launchPath } : {}),
     enabled: candidate.enabled !== false,
   };
 }

@@ -9,6 +9,9 @@
 .item input { min-width: 0; min-height: 31px; box-sizing: border-box; padding: 0 9px; border: 1px solid var(--db-line); border-radius: 5px; background:var(--db-surface); color:var(--db-ink); font: inherit; font-size: 12px; font-weight: 400; outline: none; }
 .item input:focus { border-color: var(--db-accent); box-shadow: 0 0 0 3px color-mix(in srgb,var(--db-accent) 14%,transparent); }
 .scheduleRow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-left: 50px; }
+.pathRow { padding-left: 50px; }
+.pathInput { width: 100%; min-width: 0; min-height: 28px; box-sizing: border-box; padding: 0 8px; border: 1px dashed var(--db-line); border-radius: 5px; background: color-mix(in srgb, var(--db-surface) 78%, transparent); color: var(--db-muted); font: inherit; font-size: 11px; outline: none; }
+.pathInput:focus { border-style: solid; border-color: var(--db-accent); color: var(--db-ink); }
 .select { width: auto; flex: 0 0 auto; min-height: 28px; padding: 0 24px 0 8px; border: 1px solid var(--db-line); border-radius: 5px; background: var(--db-surface); color: var(--db-ink); font: inherit; font-size: 11px; outline: none; }
 .select:focus { border-color: var(--db-accent); }
 .weekdays { display: flex; gap: 3px; flex-wrap: wrap; }

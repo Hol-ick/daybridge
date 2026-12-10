@@ -114,6 +114,10 @@ function normalizeRoutine(raw, index) {
   const rawAnchor = Number(raw?.anchorMonth);
   const anchorMonth = Number.isInteger(rawAnchor) && rawAnchor >= 1 && rawAnchor <= 12 ? rawAnchor : 1;
 
+  const rawLaunchPath = typeof raw?.launchPath === "string"
+    ? raw.launchPath.trim().replace(/^"+|"+$/g, "").replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 500)
+    : "";
+
   if (!id || !title || !estimateMinutes || raw?.enabled === false) return null;
   if ((frequency === "daily" || frequency === "weekly") && !days.length) return null;
 
@@ -129,6 +133,7 @@ function normalizeRoutine(raw, index) {
     sourceRefs: [],
     sourceKind: /** @type {const} */ ("routine"),
     category: clean(raw?.category || "routine", 40),
+    ...(rawLaunchPath ? { launchPath: rawLaunchPath } : {}),
     days,
     frequency,
     dayOfMonth,

@@ -228,3 +228,12 @@ export async function placeOverlayInCorner() {
   rememberOverlayPosition(next);
   await invoke("save_overlay_position", { x: next.x, y: next.y });
 }
+
+/** @param {string} path */
+export async function openTaskPath(path) {
+  const clean = String(path || "").trim();
+  if (!clean) return false;
+  if (!isTauri()) return false;
+  await invoke("open_task_path", { path: clean });
+  return true;
+}
