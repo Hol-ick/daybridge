@@ -1,8 +1,10 @@
 [package]
 name = "daybridge"
 version = "0.3.0"
-description = "A floating daily quest board generated from MARU closeout."
+description = "A local-first Windows desktop app that turns agent session notes into a floating daily task board."
 authors = ["Daybridge contributors"]
+license = "MIT"
+repository = "https://github.com/Hol-ick/daybridge"
 edition = "2021"
 rust-version = "1.82.0"
 
