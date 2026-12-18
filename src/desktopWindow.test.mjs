@@ -24,14 +24,14 @@ test("nearestOverlayCorner keeps a deliberately central position free", () => {
 
 test("overlay interaction region keeps the native canvas fixed while the compact card owns only its visible pixels", () => {
   assert.deepEqual(overlayInteractionRegion({ height: 64 }), {
-    x: 472,
-    y: 656,
+    x: 0,
+    y: 456,
     width: 288,
     height: 64,
   });
   assert.deepEqual(overlayInteractionRegion({ height: 364 }), {
-    x: 472,
-    y: 356,
+    x: 0,
+    y: 156,
     width: 288,
     height: 364,
   });

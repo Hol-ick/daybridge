@@ -401,7 +401,14 @@
 }
 
 .titleTrackMoving {
-  animation: overlay-title-marquee 8s ease-in-out 1.1s infinite alternate;
+  animation: none;
+}
+
+.open:hover .titleTrackMoving,
+.open:focus-visible .titleTrackMoving,
+.compactBlock:hover .titleTrackMoving,
+.compactBlock:focus-visible .titleTrackMoving {
+  animation: overlay-title-marquee 8s ease-in-out .35s infinite alternate;
 }
 
 @keyframes overlay-title-marquee {
@@ -439,7 +446,12 @@
 @media (prefers-reduced-motion: reduce) {
   .surface, .expandedPanel, .title { transition: none; }
   .surface.magnetPulse { animation: none; }
-  .titleTrackMoving, .compactBlock.dropTarget, .compactBlock.swapSource, .compactBlock.swapTargetBefore, .compactBlock.swapTargetAfter, .trashZone, .trashZone.trashActive { animation: none; }
+  .titleTrackMoving,
+  .open:hover .titleTrackMoving,
+  .open:focus-visible .titleTrackMoving,
+  .compactBlock:hover .titleTrackMoving,
+  .compactBlock:focus-visible .titleTrackMoving,
+  .compactBlock.dropTarget, .compactBlock.swapSource, .compactBlock.swapTargetBefore, .compactBlock.swapTargetAfter, .trashZone, .trashZone.trashActive { animation: none; }
 }
 
 .settingsFooter { display:flex; align-items:center; justify-content:space-between; gap:16px; padding-top:14px; border-top:1px solid color-mix(in srgb,var(--modal-line) 50%,transparent); }

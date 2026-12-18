@@ -61,3 +61,15 @@ test("the centered settings dialog paints only its sheet, not a translucent canv
   assert.match(settingsModeRule, /visibility:\s*hidden/);
   assert.match(settingsModeRule, /pointer-events:\s*none/);
 });
+
+test("the overlay native canvas matches the maximum card footprint and avoids idle infinite marquee animation", () => {
+  const overlayWindow = tauriConfig.app.windows.find((window) => window.label === "overlay");
+  assert.equal(overlayWindow?.width, 288);
+  assert.equal(overlayWindow?.height, 520);
+  assert.equal(overlayWindow?.maxWidth, 720);
+  assert.equal(overlayWindow?.maxHeight, 680);
+  const baseMarqueeRule = overlayStyles.match(/\.titleTrackMoving\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.match(baseMarqueeRule, /animation:\s*none/);
+  assert.doesNotMatch(baseMarqueeRule, /infinite/);
+  assert.match(overlayStyles, /\.open:hover\s+\.titleTrackMoving[\s\S]*?overlay-title-marquee/);
+});

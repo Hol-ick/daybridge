@@ -10,11 +10,12 @@ const OVERLAY_SNAP_DISTANCE = 64;
 export const OVERLAY_COLLAPSED_HEIGHT = 64;
 export const OVERLAY_EXPANDED_HEIGHT = 520;
 export const OVERLAY_COLLAPSED_WIDTH = 288;
-// Keep the actual Windows WebView at this stable size. Its transparent
-// interaction region changes with the visible card, but the native surface
-// itself never resizes while the user opens or closes the schedule.
-export const OVERLAY_CANVAS_WIDTH = 760;
-export const OVERLAY_CANVAS_HEIGHT = 720;
+// Keep the actual Windows WebView sized tightly to the maximum card footprint
+// (288x520) instead of a full settings-sized canvas. Its transparent
+// interaction region changes with the visible card, so the native surface
+// never resizes while the user opens or closes the schedule.
+export const OVERLAY_CANVAS_WIDTH = OVERLAY_COLLAPSED_WIDTH;
+export const OVERLAY_CANVAS_HEIGHT = OVERLAY_EXPANDED_HEIGHT;
 // Settings use a compact, independently positioned native viewport so the
 // transparent canvas does not leave a visible halo around the form.
 export const OVERLAY_SETTINGS_WIDTH = 720;

@@ -39,8 +39,10 @@ const OVERLAY_POSITION_FILE: &str = "overlay-position.json";
 const RUNTIME_LOG_FILE: &str = "runtime-events.ndjson";
 const WINDOWS_STARTUP_VALUE: &str = "Daybridge";
 const EXPLICIT_EXIT_MARKER_FILE: &str = "explicit-exit.flag";
-const OVERLAY_CANVAS_WIDTH: i32 = 760;
-const OVERLAY_CANVAS_HEIGHT: i32 = 720;
+const OVERLAY_CANVAS_WIDTH: i32 = 288;
+const OVERLAY_CANVAS_HEIGHT: i32 = 520;
+const OVERLAY_SETTINGS_WIDTH: i32 = 720;
+const OVERLAY_SETTINGS_HEIGHT: i32 = 680;
 const OVERLAY_CARD_WIDTH: i32 = 288;
 const OVERLAY_COLLAPSED_HEIGHT: i32 = 64;
 static SETTINGS_MODAL_OPEN: AtomicBool = AtomicBool::new(false);
@@ -463,7 +465,7 @@ fn overlay_is_off_screen(app: &tauri::AppHandle, window: &WebviewWindow) -> Resu
     let size = window.outer_size().map_err(|e| e.to_string())?;
     let scale = window.scale_factor().unwrap_or(1.0).max(0.5);
     // Judge visibility against the actual collapsed card footprint rather than
-    // the full transparent 760x720 canvas so an off-screen card is not missed.
+    // the full transparent 288x520 canvas so an off-screen card is not missed.
     let card_width = ((OVERLAY_CARD_WIDTH as f64) * scale).round().max(1.0) as u32;
     let card_height = ((OVERLAY_COLLAPSED_HEIGHT as f64) * scale).round().max(1.0) as u32;
     let effective_size = (size.width.min(card_width), size.height.min(card_height));
@@ -748,6 +750,14 @@ fn prepare_overlay_canvas(app: &tauri::AppHandle, window: &WebviewWindow) -> Res
     persist_overlay_position(app, x, y)
 }
 
+fn overlay_region_bounds(settings_open: bool) -> (i32, i32) {
+    if settings_open {
+        (OVERLAY_SETTINGS_WIDTH, OVERLAY_SETTINGS_HEIGHT)
+    } else {
+        (OVERLAY_CANVAS_WIDTH, OVERLAY_CANVAS_HEIGHT)
+    }
+}
+
 #[tauri::command]
 fn set_overlay_interaction_region(
     app: tauri::AppHandle,
@@ -759,14 +769,15 @@ fn set_overlay_interaction_region(
     let window = app
         .get_webview_window("overlay")
         .ok_or_else(|| "오버레이 창을 찾을 수 없습니다.".to_string())?;
-    let safe_x = x.clamp(0, OVERLAY_CANVAS_WIDTH - 1);
-    let safe_y = y.clamp(0, OVERLAY_CANVAS_HEIGHT - 1);
+    let (max_width, max_height) = overlay_region_bounds(SETTINGS_MODAL_OPEN.load(Ordering::Relaxed));
+    let safe_x = x.clamp(0, max_width - 1);
+    let safe_y = y.clamp(0, max_height - 1);
     let safe_width = i32::try_from(width)
         .map_err(|error| error.to_string())?
-        .clamp(1, OVERLAY_CANVAS_WIDTH - safe_x);
+        .clamp(1, max_width - safe_x);
     let safe_height = i32::try_from(height)
         .map_err(|error| error.to_string())?
-        .clamp(1, OVERLAY_CANVAS_HEIGHT - safe_y);
+        .clamp(1, max_height - safe_y);
     apply_overlay_interaction_region(&window, safe_x, safe_y, safe_width, safe_height)?;
     // Disk and logger-lock waits must never hold the native UI thread or the
     // interaction-region acknowledgement that the renderer receives.
@@ -1228,6 +1239,12 @@ mod tests {
         let existing = std::env::temp_dir();
         let quoted = format!("\"{}\"", existing.display());
         assert_eq!(super::validate_task_launch_path(&quoted).unwrap(), existing);
+    }
+
+    #[test]
+    fn overlay_region_bounds_stay_compact_until_settings_open() {
+        assert_eq!(super::overlay_region_bounds(false), (288, 520));
+        assert_eq!(super::overlay_region_bounds(true), (720, 680));
     }
 
 }
